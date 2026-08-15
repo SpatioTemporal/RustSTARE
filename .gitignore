@@ -1,0 +1,6 @@
+
+# Local development data
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
