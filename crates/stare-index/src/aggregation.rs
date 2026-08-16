@@ -60,3 +60,44 @@ pub fn union(sets: &[&[Sid]]) -> Vec<Sid> {
     }
     combined.into_iter().collect()
 }
+
+/// Computes the set intersection of multiple SID collections.
+///
+/// Returns SIDs that appear in ALL input collections. If any input is empty,
+/// the result is empty. Requires at least one collection to be provided.
+///
+/// # Arguments
+/// * `sets` - Slice of SID collection slices to intersect (must be non-empty)
+///
+/// # Returns
+/// * `Ok(Vec<Sid>)` - Sorted SIDs present in all inputs
+/// * `Err(String)` - If `sets` is empty
+///
+/// # Complexity
+/// O(n log n) where n is the size of the smallest input collection.
+///
+/// # Example
+/// ```
+/// use stare_index::aggregation::intersection;
+/// let a = vec![1, 2, 3];
+/// let b = vec![2, 3, 4];
+/// let result = intersection(&[&a, &b]).unwrap();
+/// assert_eq!(result, vec![2, 3]);
+/// ```
+pub fn intersection(sets: &[&[Sid]]) -> Result<Vec<Sid>, String> {
+    if sets.is_empty() {
+        return Err("intersection requires at least one set".to_string());
+    }
+
+    let mut result: BTreeSet<Sid> = sets[0].iter().cloned().collect();
+
+    for set in &sets[1..] {
+        let current: BTreeSet<Sid> = set.iter().cloned().collect();
+        result = result
+            .intersection(&current)
+            .cloned()
+            .collect();
+    }
+
+    Ok(result.into_iter().collect())
+}
