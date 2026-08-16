@@ -1,11 +1,38 @@
 #![doc = include_str!("../../../README.md")]
 
+//! # SID bit layout
+//!
+//! A STARE SID is a 64-bit left-justified integer:
+//! - Bit 63:    face (hemisphere/octant, MSB)
+//! - Bit 62:    face (second bit)
+//! - Bits 61–6: quadtree path, 2 bits per level (level 1 = bits 61–60, level L = bits (63−2L)..(62−2L))
+//! - Bits 5–0:  embedded level (0–27); `levelMask = 0x3F`
+//!
+//! All bit manipulation of SIDs lives in this module.
+
 use std::ffi::c_double;
 
 pub type Sid = u64;
 pub type Level = u8;
 
 pub const DEFAULT_LEVEL: Level = 12;
+
+const LEVEL_MASK: Sid = 0x1F;
+
+/// Extracts the level encoded in the low 5 bits of a SID.
+pub fn sid_level(sid: Sid) -> Level {
+    (sid & LEVEL_MASK) as Level
+}
+
+/// Returns the parent SID one level up; level is decremented, path bits are unchanged.
+///
+/// Panics if `sid_level(sid) == 0`.
+pub fn sid_parent(sid: Sid) -> Sid {
+    let level = sid_level(sid);
+    assert!(level > 0, "sid_parent called on a level-0 SID");
+    (sid & !LEVEL_MASK) | (level as Sid - 1)
+}
+
 
 /// A point on Earth in degrees. Lat: −90..=90, Lon: −180..=180.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,7 +89,7 @@ pub fn sid_to_latlon(sid: Sid) -> Result<LatLon, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_latlon_to_sid, sid_to_latlon, LatLon, Sid, Level};
+    use super::{from_latlon_to_sid, sid_to_latlon, sid_level, sid_parent, LatLon, Sid, Level};
 
     fn reverse_corpus() -> [(u64, u8); 3] {
         [
@@ -70,6 +97,53 @@ mod tests {
             (4_161_865_161_846_704_588_u64, 12),
             (3_643_626_718_498_217_164_u64, 12),
         ]
+    }
+
+    #[test]
+    fn sid_level_matches_level_used_to_produce_it() {
+        let cases = [
+            (30.0_f64, 45.0_f64, 0_u8),
+            (30.0, 45.0, 6),
+            (30.0, 45.0, 12),
+            (30.0, 45.0, 20),
+            (30.0, 45.0, 27),
+            (90.0, 0.0, 12),
+            (-90.0, 0.0, 12),
+        ];
+        for (lat, lon, level) in cases {
+            let sid = from_latlon_to_sid(lat, lon, level).unwrap();
+            assert_eq!(sid_level(sid), level, "lat={lat} lon={lon} level={level}");
+        }
+    }
+
+    #[test]
+    fn sid_parent_level_is_one_less() {
+        let cases = [
+            (30.0_f64, 45.0_f64, 12_u8),
+            (45.0, 60.0, 12),
+            (90.0, 0.0, 5),
+            (30.0, 45.0, 27),
+            (30.0, 45.0, 1),
+        ];
+        for (lat, lon, level) in cases {
+            let sid = from_latlon_to_sid(lat, lon, level).unwrap();
+            let parent = sid_parent(sid);
+            assert_eq!(sid_level(parent), level - 1, "lat={lat} lon={lon} level={level}");
+        }
+    }
+
+    #[test]
+    fn sid_parent_matches_ffi_at_lower_level() {
+        let cases = [
+            (30.0_f64, 45.0_f64, 12_u8),
+            (45.0, 60.0, 8),
+        ];
+        for (lat, lon, level) in cases {
+            let sid = from_latlon_to_sid(lat, lon, level).unwrap();
+            let parent = sid_parent(sid);
+            let expected_parent = from_latlon_to_sid(lat, lon, level - 1).unwrap();
+            assert_eq!(parent, expected_parent, "lat={lat} lon={lon} level={level}");
+        }
     }
 
     #[test]
@@ -266,3 +340,4 @@ mod tests {
         }
     }
 }
+
