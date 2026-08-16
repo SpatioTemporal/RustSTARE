@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 stare-core = { path = "../stare-core" }
 stare-geometry = { path = "../stare-geometry" }
-stare-index = { path = "../stare-index" }
+stare-ranges = { path = "../stare-ranges" }
 criterion = { version = "0.5", features = ["html_reports"] }
 
 [[bench]]

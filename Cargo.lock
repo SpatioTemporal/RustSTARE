@@ -554,7 +554,7 @@ dependencies = [
  "criterion",
  "stare-core",
  "stare-geometry",
- "stare-index",
+ "stare-ranges",
 ]
 
 [[package]]
@@ -578,7 +578,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "stare-index"
+name = "stare-ranges"
 version = "0.1.0"
 dependencies = [
  "anyhow",

@@ -2,7 +2,7 @@
 members = [
   "crates/stare-core",
   "crates/stare-geometry",
-  "crates/stare-index",
+  "crates/stare-ranges",
   "crates/stare-bench",
 ]
 resolver = "2"
