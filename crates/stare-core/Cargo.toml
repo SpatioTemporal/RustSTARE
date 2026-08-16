@@ -1,0 +1,15 @@
+[package]
+name = "stare-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+quickcheck = "1"

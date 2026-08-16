@@ -1,0 +1,9 @@
+[package]
+name = "stare-geometry"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+stare-core = { path = "../stare-core" }
+anyhow = { workspace = true }
+serde = { workspace = true }

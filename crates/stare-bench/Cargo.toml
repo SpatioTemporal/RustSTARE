@@ -1,0 +1,14 @@
+[package]
+name = "stare-bench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+stare-core = { path = "../stare-core" }
+stare-geometry = { path = "../stare-geometry" }
+stare-index = { path = "../stare-index" }
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "core_conversion"
+harness = false

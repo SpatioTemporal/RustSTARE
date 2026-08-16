@@ -1,0 +1,11 @@
+[package]
+name = "stare-index"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+stare-core = { path = "../stare-core" }
+stare-geometry = { path = "../stare-geometry" }
+anyhow = { workspace = true }
+serde = { workspace = true }
+rayon = { workspace = true }
