@@ -8,7 +8,9 @@
 //! if boundary (not just interior) coverage was requested.
 
 use crate::convex::ConvexConstraints;
-use crate::geometry::{great_circle_segments_intersect, point_in_spherical_triangle, root_trixels, Vec3};
+use crate::geometry::{
+    great_circle_segments_intersect, point_in_spherical_triangle, root_trixels, Vec3,
+};
 use stare_core::{sid_children, sid_descendant_range, sid_level, Level, Sid};
 use stare_ranges::SidRangeSet;
 
@@ -42,7 +44,10 @@ pub(crate) fn classify_trixel(
         3 => Mark::Full,
         1 | 2 => Mark::Partial,
         _ => {
-            if polygon_vertices.iter().any(|&pv| point_in_spherical_triangle(pv, trixel)) {
+            if polygon_vertices
+                .iter()
+                .any(|&pv| point_in_spherical_triangle(pv, trixel))
+            {
                 return Mark::Partial;
             }
             let trixel_edges = [(t0, t1), (t1, t2), (t2, t0)];
@@ -203,10 +208,10 @@ mod tests {
             );
             // And it must not also fall inside a different root's trixel
             // (sanity check against a systematic off-by-one in face order).
-            for j in 0..8 {
+            for (j, trixel) in trixels.iter().enumerate() {
                 if j != i {
                     assert!(
-                        !point_in_spherical_triangle(p, trixels[j]),
+                        !point_in_spherical_triangle(p, *trixel),
                         "root {i}'s point unexpectedly also inside root {j}'s trixel"
                     );
                 }
@@ -229,7 +234,10 @@ mod tests {
             Vec3::from_latlon(stare_core::LatLon::new(-1.0, 1.0)),
             Vec3::from_latlon(stare_core::LatLon::new(1.0, 0.0)),
         );
-        assert_eq!(classify_trixel(tiny, &big_polygon, &constraints), Mark::Full);
+        assert_eq!(
+            classify_trixel(tiny, &big_polygon, &constraints),
+            Mark::Full
+        );
     }
 
     #[test]
@@ -265,7 +273,10 @@ mod tests {
             Vec3::from_latlon(stare_core::LatLon::new(-2.0, 2.0)),
             Vec3::from_latlon(stare_core::LatLon::new(50.0, 0.0)),
         );
-        assert_eq!(classify_trixel(straddling, &polygon, &constraints), Mark::Partial);
+        assert_eq!(
+            classify_trixel(straddling, &polygon, &constraints),
+            Mark::Partial
+        );
     }
 
     #[test]
@@ -283,7 +294,10 @@ mod tests {
             Vec3::from_latlon(stare_core::LatLon::new(-40.0, 40.0)),
             Vec3::from_latlon(stare_core::LatLon::new(40.0, 0.0)),
         );
-        assert_eq!(classify_trixel(huge_trixel, &tiny_polygon, &constraints), Mark::Partial);
+        assert_eq!(
+            classify_trixel(huge_trixel, &tiny_polygon, &constraints),
+            Mark::Partial
+        );
     }
 
     #[test]
@@ -323,7 +337,11 @@ mod tests {
         let centroid = (v0 + v1 + v2).normalize();
         // Slightly shrink towards the centroid to keep the polygon safely inside
         // one hemisphere (avoids the >180 degenerate check).
-        let big_triangle = [shrink(v0, centroid), shrink(v1, centroid), shrink(v2, centroid)];
+        let big_triangle = [
+            shrink(v0, centroid),
+            shrink(v1, centroid),
+            shrink(v2, centroid),
+        ];
         let constraints = triangle_constraints(&big_triangle);
         let result = traverse(&big_triangle, &constraints, 3, true);
         assert!(!result.is_empty());

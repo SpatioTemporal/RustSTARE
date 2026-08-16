@@ -6,3 +6,9 @@
 .beads/proxieddb/
 
 .worktrees
+
+# Cargo build artifacts
+/target/
+
+# Workstation-local VS Code settings
+/.vscode/settings.json

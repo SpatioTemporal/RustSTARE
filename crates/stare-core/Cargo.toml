@@ -8,8 +8,5 @@ anyhow = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
 
-[build-dependencies]
-cc = "1"
-
 [dev-dependencies]
 quickcheck = "1"

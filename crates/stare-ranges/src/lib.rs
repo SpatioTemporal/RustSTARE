@@ -60,7 +60,11 @@ impl SidRangeSet {
     /// Sorts and merges a list of (lo, hi) ranges in O(n log n), without expanding any range
     /// into individual SIDs.
     pub fn from_ranges(ranges: &[(Sid, Sid)]) -> Self {
-        let mut sorted: Vec<(Sid, Sid)> = ranges.iter().copied().filter(|&(lo, hi)| lo <= hi).collect();
+        let mut sorted: Vec<(Sid, Sid)> = ranges
+            .iter()
+            .copied()
+            .filter(|&(lo, hi)| lo <= hi)
+            .collect();
         sorted.sort_unstable();
         let mut merged: Vec<(Sid, Sid)> = Vec::new();
         for (lo, hi) in sorted {
@@ -84,7 +88,11 @@ impl SidRangeSet {
         loop {
             let (lo, hi) = match (ai.peek(), bi.peek()) {
                 (Some(&&(alo, _)), Some(&&(blo, _))) => {
-                    if alo <= blo { *ai.next().unwrap() } else { *bi.next().unwrap() }
+                    if alo <= blo {
+                        *ai.next().unwrap()
+                    } else {
+                        *bi.next().unwrap()
+                    }
                 }
                 (Some(_), None) => *ai.next().unwrap(),
                 (None, Some(_)) => *bi.next().unwrap(),
@@ -116,7 +124,11 @@ impl SidRangeSet {
             if lo <= hi {
                 result.push((lo, hi));
             }
-            if ahi < bhi { ai += 1; } else { bi += 1; }
+            if ahi < bhi {
+                ai += 1;
+            } else {
+                bi += 1;
+            }
         }
         SidRangeSet(result)
     }
@@ -193,17 +205,26 @@ mod tests {
 
     #[test]
     fn from_sids_adjacent_sids_merge_into_one_interval() {
-        assert_eq!(SidRangeSet::from_sids(&[10, 11, 12]).intervals(), &[(10, 12)]);
+        assert_eq!(
+            SidRangeSet::from_sids(&[10, 11, 12]).intervals(),
+            &[(10, 12)]
+        );
     }
 
     #[test]
     fn from_sids_non_adjacent_produce_separate_intervals() {
-        assert_eq!(SidRangeSet::from_sids(&[1, 2, 5, 6, 7]).intervals(), &[(1, 2), (5, 7)]);
+        assert_eq!(
+            SidRangeSet::from_sids(&[1, 2, 5, 6, 7]).intervals(),
+            &[(1, 2), (5, 7)]
+        );
     }
 
     #[test]
     fn from_sids_unsorted_input_is_handled() {
-        assert_eq!(SidRangeSet::from_sids(&[5, 1, 3, 2]).intervals(), &[(1, 3), (5, 5)]);
+        assert_eq!(
+            SidRangeSet::from_sids(&[5, 1, 3, 2]).intervals(),
+            &[(1, 3), (5, 5)]
+        );
     }
 
     #[test]
@@ -245,7 +266,10 @@ mod tests {
     fn difference_removes_overlap() {
         let a = SidRangeSet::from_sids(&[1, 2, 3, 4, 5]);
         let b = SidRangeSet::from_sids(&[3, 4]);
-        assert_eq!(SidRangeSet::difference(&a, &b).intervals(), &[(1, 2), (5, 5)]);
+        assert_eq!(
+            SidRangeSet::difference(&a, &b).intervals(),
+            &[(1, 2), (5, 5)]
+        );
     }
 
     #[test]

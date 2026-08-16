@@ -16,7 +16,7 @@
 //!
 //! All bit manipulation of SIDs lives in this module.
 
-use std::ffi::c_double;
+mod htm;
 
 pub type Sid = u64;
 pub type Level = u8;
@@ -42,7 +42,7 @@ fn path_chunk_low_bit(level: u32) -> u32 {
 
 /// Zeroes all path bits below the declared level, producing a canonical SID.
 ///
-/// SIDs produced by FFI may carry stale deeper-level bits; this strips them.
+/// Non-canonical SIDs may carry stale deeper-level bits; this strips them.
 pub fn sid_normalize(sid: Sid) -> Sid {
     let level = sid_level(sid) as u32;
     // Keep bits 63..path_chunk_low_bit(level) — hemisphere + full path for
@@ -50,7 +50,6 @@ pub fn sid_normalize(sid: Sid) -> Sid {
     let keep_high: Sid = !0u64 << path_chunk_low_bit(level);
     sid & (keep_high | LEVEL_MASK)
 }
-
 /// Returns the containing SID one level up the quadtree.
 ///
 /// Normalizes (clears stale deeper bits), then clears the current level's path bits and decrements level.
@@ -70,7 +69,10 @@ pub fn sid_parent(sid: Sid) -> Sid {
 /// Panics if `sid_level(sid) == MAX_LEVEL`.
 pub fn sid_children(sid: Sid) -> [Sid; 4] {
     let level = sid_level(sid) as u32;
-    assert!(level < MAX_LEVEL as u32, "sid_children called on a level-MAX_LEVEL SID");
+    assert!(
+        level < MAX_LEVEL as u32,
+        "sid_children called on a level-MAX_LEVEL SID"
+    );
     let norm = sid_normalize(sid);
     let new_level = level + 1;
     let path_bit_pos = path_chunk_low_bit(new_level);
@@ -88,7 +90,10 @@ pub fn sid_descendant_range(sid: Sid, target_level: Level) -> (Sid, Sid) {
     let level = sid_level(sid) as u32;
     let target = target_level as u32;
     assert!(level <= target, "target_level must be >= sid's own level");
-    assert!(target <= MAX_LEVEL as u32, "target_level must be <= MAX_LEVEL");
+    assert!(
+        target <= MAX_LEVEL as u32,
+        "target_level must be <= MAX_LEVEL"
+    );
     let norm = sid_normalize(sid);
     if level == target {
         return (norm, norm);
@@ -108,7 +113,6 @@ pub fn sid_descendant_range(sid: Sid, target_level: Level) -> (Sid, Sid) {
     let hi = base | span_mask | (target as Sid);
     (lo, hi)
 }
-
 
 /// A point on Earth in degrees. Lat: −90..=90, Lon: −180..=180.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,40 +136,117 @@ pub struct CellCoord {
     pub level: Level,
 }
 
-#[link(name = "stare_ffi")]
-extern "C" {
-    fn stare_value_from_latlon_deg(lat: c_double, lon: c_double, level: i32) -> u64;
-    fn stare_latlon_from_value(sid: u64, lat_out: *mut c_double, lon_out: *mut c_double);
-}
-
 /// Converts (lat, lon) in degrees to a STARE SID at the given level (0–27).
 ///
-/// Delegates to the C++ reference implementation.
+/// Uses the native HTM traversal and SID encoding implementation.
 pub fn from_latlon_to_sid(lat: f64, lon: f64, level: Level) -> Result<Sid, String> {
-    if level > MAX_LEVEL {
-        return Err(format!("level must be in [0, {MAX_LEVEL}], got {level}"));
-    }
-
-    Ok(unsafe { stare_value_from_latlon_deg(lat, lon, level as i32) })
+    htm::native_sid_from_latlon(lat, lon, level)
 }
 
 /// Returns the representative (lat, lon) for the SID's spatial cell.
 ///
-/// Delegates to the C++ reference implementation.
+/// Uses the native HTM cell-centroid implementation.
 pub fn sid_to_latlon(sid: Sid) -> Result<LatLon, String> {
-    let mut lat = 0.0;
-    let mut lon = 0.0;
-
-    unsafe {
-        stare_latlon_from_value(sid, &mut lat as *mut f64 as *mut c_double, &mut lon as *mut f64 as *mut c_double);
-    }
-
-    Ok(LatLon::new(lat, lon))
+    Ok(htm::native_latlon_from_sid(sid))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{from_latlon_to_sid, sid_to_latlon, sid_level, sid_normalize, sid_parent, sid_children, sid_descendant_range, LatLon, Sid, Level};
+    use super::{
+        from_latlon_to_sid, sid_children, sid_descendant_range, sid_level, sid_normalize,
+        sid_parent, sid_to_latlon, LatLon, Level, Sid, MAX_LEVEL,
+    };
+
+    fn assert_latlon_close(actual: LatLon, expected: LatLon, sid: Sid) {
+        let tolerance = 1.0e-10;
+        assert!(
+            (actual.lat_degrees - expected.lat_degrees).abs() <= tolerance,
+            "latitude mismatch sid={sid}: actual={actual:?} expected={expected:?}"
+        );
+        let lon_delta = (actual.lon_degrees - expected.lon_degrees).abs();
+        let wrapped_delta = (lon_delta - 360.0).abs();
+        assert!(
+            lon_delta.min(wrapped_delta) <= tolerance,
+            "longitude mismatch sid={sid}: actual={actual:?} expected={expected:?}"
+        );
+    }
+
+    #[test]
+    fn reverse_conversion_ignores_embedded_resolution() {
+        let level_27 = 4_151_504_989_081_014_907;
+        let expected = sid_to_latlon(level_27).unwrap();
+
+        for level in [0_u64, 1, 6, 12, 20, 27] {
+            let sid = (level_27 & !0x1f) | level;
+            assert_latlon_close(sid_to_latlon(sid).unwrap(), expected, sid);
+        }
+    }
+
+    #[test]
+    fn reverse_conversion_matches_reference_fixtures() {
+        let cases = [
+            (
+                2_720_299_068_983_199_436,
+                -39.999_999_734_924_934,
+                285.000_000_035_462_05,
+            ),
+            (
+                54_622_861_192_962_476,
+                -50.000_000_317_497_23,
+                34.999_999_796_329_156,
+            ),
+            (
+                3_493_821_134_165_395_788,
+                40.000_000_064_613_91,
+                184.999_999_951_222_5,
+            ),
+            (
+                4_353_204_195_764_972_140,
+                -20.000_000_084_821_38,
+                5.000_000_063_133_655,
+            ),
+            (
+                1_365_313_878_867_511_692,
+                -50.000_000_182_042_974,
+                185.000_000_355_580_37,
+            ),
+            (
+                729_547_987_883_623_948,
+                -40.000_000_126_424_23,
+                135.00000000000000000,
+            ),
+            (
+                2_913_095_160_184_826_700,
+                -20.000_000_064_570_31,
+                254.999_999_653_763_2,
+            ),
+            (
+                2_250_538_403_737_197_996,
+                -79.999_999_660_876_44,
+                184.999_999_676_187_66,
+            ),
+            (
+                4_151_504_989_081_014_911,
+                30.000_000_122_871_402,
+                44.999_999_905_714_98,
+            ),
+        ];
+
+        for (sid, lat, lon) in cases {
+            assert_latlon_close(sid_to_latlon(sid).unwrap(), LatLon::new(lat, lon), sid);
+        }
+    }
+
+    #[test]
+    fn forward_conversion_rejects_level_above_max() {
+        assert_eq!(
+            from_latlon_to_sid(0.0, 0.0, MAX_LEVEL + 1),
+            Err(format!(
+                "level must be in [0, {MAX_LEVEL}], got {}",
+                MAX_LEVEL + 1
+            ))
+        );
+    }
 
     #[test]
     fn sid_children_all_have_level_plus_one() {
@@ -234,7 +315,11 @@ mod tests {
         for (lat, lon, level) in cases {
             let sid = from_latlon_to_sid(lat, lon, level).unwrap();
             let parent = sid_parent(sid);
-            assert_eq!(sid_level(parent), level - 1, "lat={lat} lon={lon} level={level}");
+            assert_eq!(
+                sid_level(parent),
+                level - 1,
+                "lat={lat} lon={lon} level={level}"
+            );
         }
     }
 
@@ -268,7 +353,8 @@ mod tests {
     fn known_sid_values_round_trip_to_latlon() {
         for (sid, level) in reverse_corpus() {
             let point = sid_to_latlon(sid).unwrap();
-            let roundtrip_sid = from_latlon_to_sid(point.lat_degrees, point.lon_degrees, level).unwrap();
+            let roundtrip_sid =
+                from_latlon_to_sid(point.lat_degrees, point.lon_degrees, level).unwrap();
             assert_eq!(roundtrip_sid, sid);
         }
     }
@@ -285,13 +371,19 @@ mod tests {
     #[test]
     fn sid_parent_chain_reaches_distinct_roots_for_different_octants() {
         // One point per real HTM root octant (found by grid search against the
-        // FFI reference; the rotated root octahedron means axis-aligned guesses
+        // Checked-in C++ reference fixtures; the rotated root octahedron means axis-aligned guesses
         // don't reliably land in 8 distinct octants). Level 0 only encodes the
         // hemisphere bit (2 values) by design (see module doc), so the finest
         // granularity that can distinguish all 8 roots is level 1.
         let points = [
-            (-40.0, -75.0), (-50.0, 35.0), (40.0, -175.0), (-20.0, 5.0),
-            (-50.0, -175.0), (-40.0, 135.0), (-20.0, -105.0), (-80.0, -175.0),
+            (-40.0, -75.0),
+            (-50.0, 35.0),
+            (40.0, -175.0),
+            (-20.0, 5.0),
+            (-50.0, -175.0),
+            (-40.0, 135.0),
+            (-20.0, -105.0),
+            (-80.0, -175.0),
         ];
         let mut roots = std::collections::HashSet::new();
         for (lat, lon) in points {
@@ -301,22 +393,34 @@ mod tests {
             }
             roots.insert(sid_normalize(sid));
         }
-        assert_eq!(roots.len(), 8, "expected 8 distinct root SIDs, got {roots:?}");
+        assert_eq!(
+            roots.len(),
+            8,
+            "expected 8 distinct root SIDs, got {roots:?}"
+        );
     }
 
     #[test]
-    fn sid_children_then_normalize_matches_direct_ffi_conversion_at_deeper_level() {
+    fn sid_children_then_normalize_matches_direct_conversion_at_deeper_level() {
         // Walk up from a real deep SID to its level-N ancestor via sid_parent, then
         // back down via sid_children picking the child matching the original path,
-        // and confirm it equals the FFI's direct conversion at that level.
-        for (lat, lon, level) in [(30.0_f64, 45.0_f64, 8_u8), (-60.0, -120.0, 10), (5.0, 179.0, 6)] {
+        // and confirm it equals the direct conversion at that level.
+        for (lat, lon, level) in [
+            (30.0_f64, 45.0_f64, 8_u8),
+            (-60.0, -120.0, 10),
+            (5.0, 179.0, 6),
+        ] {
             let deep = from_latlon_to_sid(lat, lon, 20).unwrap();
             let mut ancestor = deep;
             while sid_level(ancestor) > level {
                 ancestor = sid_parent(ancestor);
             }
             let expected = sid_normalize(from_latlon_to_sid(lat, lon, level).unwrap());
-            assert_eq!(sid_normalize(ancestor), expected, "lat={lat} lon={lon} level={level}");
+            assert_eq!(
+                sid_normalize(ancestor),
+                expected,
+                "lat={lat} lon={lon} level={level}"
+            );
         }
     }
 
@@ -343,18 +447,26 @@ mod tests {
                 }
             }
             leaves.sort_unstable();
-            assert_eq!(leaves.len(), 16, "expect 4^2 leaf descendants 2 levels down");
+            assert_eq!(
+                leaves.len(),
+                16,
+                "expect 4^2 leaf descendants 2 levels down"
+            );
             let (lo, hi) = sid_descendant_range(sid, target);
             assert_eq!(lo, leaves[0], "lat={lat} lon={lon} level={level}");
-            assert_eq!(hi, *leaves.last().unwrap(), "lat={lat} lon={lon} level={level}");
+            assert_eq!(
+                hi,
+                *leaves.last().unwrap(),
+                "lat={lat} lon={lon} level={level}"
+            );
             assert!(leaves.iter().all(|&leaf| lo <= leaf && leaf <= hi));
         }
     }
 
     #[test]
-    fn sid_descendant_range_extreme_descendants_round_trip_through_ffi() {
+    fn sid_descendant_range_extreme_descendants_round_trip_to_ancestor() {
         // The lo/hi bounds should decode (via sid_parent walk-up) back to the
-        // same normalized ancestor produced directly by the FFI at `level`.
+        // same normalized ancestor produced directly at `level`.
         for (lat, lon, level) in [(30.0_f64, 45.0_f64, 8_u8), (5.0, 179.0, 5)] {
             let target = level + 4;
             let expected = sid_normalize(from_latlon_to_sid(lat, lon, level).unwrap());
@@ -377,33 +489,33 @@ mod tests {
 
     fn polar_and_dateline_corpus() -> [(f64, f64, Level, Sid); 8] {
         [
-            (90.0, 0.0, 12, 4017204268405103084),     // North Pole
-            (-90.0, 0.0, 12, 2287822011494832620),    // South Pole
-            (0.0, 180.0, 12, 1224541119822046252),    // Dateline East
-            (0.0, -180.0, 12, 1224541119822046252),   // Dateline West (same as East)
-            (45.0, 179.9, 12, 3579381845561153452),   // Near Dateline +
-            (45.0, -179.9, 12, 3482127536974863500),  // Near Dateline -
-            (30.0, 45.0, 12, 4151504989081014892),    // Known reference point
-            (-45.0, -90.0, 12, 1849999249447715116),  // Southern hemisphere, Prime Meridian West
+            (90.0, 0.0, 12, 4017204268405103084),    // North Pole
+            (-90.0, 0.0, 12, 2287822011494832620),   // South Pole
+            (0.0, 180.0, 12, 1224541119822046252),   // Dateline East
+            (0.0, -180.0, 12, 1224541119822046252),  // Dateline West (same as East)
+            (45.0, 179.9, 12, 3579381845561153452),  // Near Dateline +
+            (45.0, -179.9, 12, 3482127536974863500), // Near Dateline -
+            (30.0, 45.0, 12, 4151504989081014892),   // Known reference point
+            (-45.0, -90.0, 12, 1849999249447715116), // Southern hemisphere, Prime Meridian West
         ]
     }
 
     fn multi_level_corpus() -> [(f64, f64, Level, Sid); 5] {
         [
-            (30.0, 45.0, 0, 4151504989081014880),     // Level 0 (coarsest)
-            (30.0, 45.0, 6, 4151504989081014886),     // Level 6
-            (30.0, 45.0, 15, 4151504989081014895),    // Level 15 (medium)
-            (30.0, 45.0, 20, 4151504989081014900),    // Level 20
-            (30.0, 45.0, 27, 4151504989081014907),    // Level 27 (finest)
+            (30.0, 45.0, 0, 4151504989081014880),  // Level 0 (coarsest)
+            (30.0, 45.0, 6, 4151504989081014886),  // Level 6
+            (30.0, 45.0, 15, 4151504989081014895), // Level 15 (medium)
+            (30.0, 45.0, 20, 4151504989081014900), // Level 20
+            (30.0, 45.0, 27, 4151504989081014907), // Level 27 (finest)
         ]
     }
 
     fn boundary_corpus() -> [(f64, f64, Level, Sid); 4] {
         [
-            (-45.0, 90.0, 12, 240124827944819020),    // Southern hemisphere, Prime Meridian East
-            (45.0, -90.0, 12, 3074436977612200108),   // Northern hemisphere, Prime Meridian West
-            (45.0, 90.0, 12, 3878447011288842444),    // Northern hemisphere, Prime Meridian East
-            (90.0, 0.0, 0, 4017204268405103072),      // North Pole level 0
+            (-45.0, 90.0, 12, 240124827944819020), // Southern hemisphere, Prime Meridian East
+            (45.0, -90.0, 12, 3074436977612200108), // Northern hemisphere, Prime Meridian West
+            (45.0, 90.0, 12, 3878447011288842444), // Northern hemisphere, Prime Meridian East
+            (90.0, 0.0, 0, 4017204268405103072),   // North Pole level 0
         ]
     }
 
@@ -413,7 +525,8 @@ mod tests {
             let sid = from_latlon_to_sid(lat, lon, level).unwrap();
             assert_eq!(
                 sid, expected_sid,
-                "forward conversion failed for ({}, {}) at level {}", lat, lon, level
+                "forward conversion failed for ({}, {}) at level {}",
+                lat, lon, level
             );
         }
     }
@@ -441,7 +554,8 @@ mod tests {
             let sid = from_latlon_to_sid(lat, lon, level).unwrap();
             assert_eq!(
                 sid, expected_sid,
-                "forward conversion failed for ({}, {}) at level {}", lat, lon, level
+                "forward conversion failed for ({}, {}) at level {}",
+                lat, lon, level
             );
         }
 
@@ -469,7 +583,8 @@ mod tests {
             let sid = from_latlon_to_sid(lat, lon, level).unwrap();
             assert_eq!(
                 sid, expected_sid,
-                "forward conversion failed for boundary case ({}, {}) at level {}", lat, lon, level
+                "forward conversion failed for boundary case ({}, {}) at level {}",
+                lat, lon, level
             );
         }
     }
@@ -490,11 +605,13 @@ mod tests {
             let third = from_latlon_to_sid(lat, lon, level).unwrap();
             assert_eq!(
                 first, second,
-                "forward conversion not deterministic for ({}, {}) at level {}", lat, lon, level
+                "forward conversion not deterministic for ({}, {}) at level {}",
+                lat, lon, level
             );
             assert_eq!(
                 second, third,
-                "forward conversion not deterministic for ({}, {}) at level {}", lat, lon, level
+                "forward conversion not deterministic for ({}, {}) at level {}",
+                lat, lon, level
             );
         }
     }
@@ -513,15 +630,19 @@ mod tests {
         ];
 
         for (lat, lon, level) in edge_cases {
-            let original_sid = from_latlon_to_sid(lat, lon, level)
-                .unwrap_or_else(|_| panic!("forward conversion failed for ({}, {}) at level {}", lat, lon, level));
-            
-            let coords = sid_to_latlon(original_sid)
-                .expect("reverse conversion failed for generated SID");
-            
+            let original_sid = from_latlon_to_sid(lat, lon, level).unwrap_or_else(|_| {
+                panic!(
+                    "forward conversion failed for ({}, {}) at level {}",
+                    lat, lon, level
+                )
+            });
+
+            let coords =
+                sid_to_latlon(original_sid).expect("reverse conversion failed for generated SID");
+
             let roundtrip_sid = from_latlon_to_sid(coords.lat_degrees, coords.lon_degrees, level)
                 .expect("roundtrip forward conversion failed");
-            
+
             assert_eq!(
                 original_sid, roundtrip_sid,
                 "round-trip conversion failed for ({}, {}) at level {}: {} -> {:?} -> {}",
@@ -530,4 +651,3 @@ mod tests {
         }
     }
 }
-

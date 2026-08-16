@@ -3,7 +3,7 @@
 
 use crate::geometry::{HalfSpace, Vec3};
 use crate::htm;
-use stare_core::{Level, LatLon, MAX_LEVEL};
+use stare_core::{LatLon, Level, MAX_LEVEL};
 use stare_ranges::SidRangeSet;
 
 /// A convex polygon on a sphere, represented as lat/lon vertices in counter-clockwise order.
@@ -39,7 +39,11 @@ pub(crate) struct ConvexConstraints {
 /// definition: not all vertices lie within one open hemisphere centered on
 /// their own mean direction).
 pub(crate) fn build_constraints(polygon: &ConvexPolygon) -> Result<ConvexConstraints, String> {
-    let points: Vec<Vec3> = polygon.vertices.iter().map(|&ll| Vec3::from_latlon(ll)).collect();
+    let points: Vec<Vec3> = polygon
+        .vertices
+        .iter()
+        .map(|&ll| Vec3::from_latlon(ll))
+        .collect();
     let n = points.len();
 
     let mut half_spaces = Vec::with_capacity(n);
@@ -76,7 +80,10 @@ pub(crate) fn build_constraints(polygon: &ConvexPolygon) -> Result<ConvexConstra
 /// No trixel at any level within the interval intersects the polygon boundary.
 ///
 /// Errors if the polygon has < 3 vertices, spans > 180°, or `target_level` > `MAX_LEVEL`.
-pub fn convex_interior(polygon: &ConvexPolygon, target_level: Level) -> Result<SidRangeSet, String> {
+pub fn convex_interior(
+    polygon: &ConvexPolygon,
+    target_level: Level,
+) -> Result<SidRangeSet, String> {
     coverage(polygon, target_level, false)
 }
 
@@ -85,17 +92,35 @@ pub fn convex_interior(polygon: &ConvexPolygon, target_level: Level) -> Result<S
 /// Guarantees that the union of returned trixels covers the full polygon area.
 ///
 /// Errors if the polygon has < 3 vertices, spans > 180°, or `target_level` > `MAX_LEVEL`.
-pub fn convex_boundary(polygon: &ConvexPolygon, target_level: Level) -> Result<SidRangeSet, String> {
+pub fn convex_boundary(
+    polygon: &ConvexPolygon,
+    target_level: Level,
+) -> Result<SidRangeSet, String> {
     coverage(polygon, target_level, true)
 }
 
-fn coverage(polygon: &ConvexPolygon, target_level: Level, include_partial: bool) -> Result<SidRangeSet, String> {
+fn coverage(
+    polygon: &ConvexPolygon,
+    target_level: Level,
+    include_partial: bool,
+) -> Result<SidRangeSet, String> {
     if target_level > MAX_LEVEL {
-        return Err(format!("level must be in [0, {MAX_LEVEL}], got {target_level}"));
+        return Err(format!(
+            "level must be in [0, {MAX_LEVEL}], got {target_level}"
+        ));
     }
     let constraints = build_constraints(polygon)?;
-    let polygon_vertices: Vec<Vec3> = polygon.vertices.iter().map(|&ll| Vec3::from_latlon(ll)).collect();
-    Ok(htm::traverse(&polygon_vertices, &constraints, target_level, include_partial))
+    let polygon_vertices: Vec<Vec3> = polygon
+        .vertices
+        .iter()
+        .map(|&ll| Vec3::from_latlon(ll))
+        .collect();
+    Ok(htm::traverse(
+        &polygon_vertices,
+        &constraints,
+        target_level,
+        include_partial,
+    ))
 }
 
 #[cfg(test)]
@@ -113,7 +138,8 @@ mod tests {
 
     #[test]
     fn new_rejects_polygons_with_fewer_than_three_vertices() {
-        let err = ConvexPolygon::new(vec![LatLon::new(0.0, 0.0), LatLon::new(1.0, 1.0)]).unwrap_err();
+        let err =
+            ConvexPolygon::new(vec![LatLon::new(0.0, 0.0), LatLon::new(1.0, 1.0)]).unwrap_err();
         assert!(err.contains("at least 3 vertices"));
     }
 
