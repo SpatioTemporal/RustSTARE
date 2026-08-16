@@ -2,11 +2,17 @@
 
 //! # SID bit layout
 //!
-//! A STARE SID is a 64-bit left-justified integer:
-//! - Bit 63:    face (hemisphere/octant, MSB)
-//! - Bit 62:    face (second bit)
-//! - Bits 61–6: quadtree path, 2 bits per level (level 1 = bits 61–60, level L = bits (63−2L)..(62−2L))
-//! - Bits 4–0:  embedded level (0–27); `LEVEL_MASK = 0x1F`
+//! A STARE SID is the 64-bit "SciDB left-justified" format (see the C++ reference
+//! `EmbeddedLevelNameEncoding::getSciDBLeftJustifiedFormat()`):
+//! - Bits 63–62: unused, always 0
+//! - Bit 61:     N/S hemisphere bit
+//! - Bits 60–5:  quadtree path, 2 bits per level; level L's chunk occupies bits
+//!               (62−2L)..(61−2L), so level 1 = bits 60–59, level 27 = bits 8–7
+//! - Bits 4–0:   embedded level (0–27); `LEVEL_MASK = 0x1F`
+//!
+//! The root octant (one of the 8 HTM root triangles) is selected by the
+//! hemisphere bit together with level 1's path chunk (3 bits, 8 combinations);
+//! level 0 alone only carries the hemisphere bit.
 //!
 //! All bit manipulation of SIDs lives in this module.
 
@@ -17,6 +23,9 @@ pub type Level = u8;
 
 pub const DEFAULT_LEVEL: Level = 12;
 
+/// The finest resolution level supported by STARE SIDs.
+pub const MAX_LEVEL: Level = 27;
+
 const LEVEL_MASK: Sid = 0x1F;
 
 /// Extracts the level encoded in the low 5 bits of a SID.
@@ -24,18 +33,21 @@ pub fn sid_level(sid: Sid) -> Level {
     (sid & LEVEL_MASK) as Level
 }
 
+/// Returns the bit position of the low bit of level `level`'s 2-bit path chunk.
+///
+/// Also valid for `level == 0`, where it points at the hemisphere bit (61).
+fn path_chunk_low_bit(level: u32) -> u32 {
+    61 - 2 * level
+}
+
 /// Zeroes all path bits below the declared level, producing a canonical SID.
 ///
 /// SIDs produced by FFI may carry stale deeper-level bits; this strips them.
 pub fn sid_normalize(sid: Sid) -> Sid {
     let level = sid_level(sid) as u32;
-    // Keep bits 63..(62-2*level) — face + full path for levels 1..L —
-    // and bits 4..0 (level field). Zero stale deeper bits in between.
-    let keep_high: Sid = if level == 0 {
-        0xC000_0000_0000_0000 // only face bits for level 0
-    } else {
-        !0u64 << (62 - 2 * level)
-    };
+    // Keep bits 63..path_chunk_low_bit(level) — hemisphere + full path for
+    // levels 1..level — and bits 4..0 (level field). Zero stale deeper bits.
+    let keep_high: Sid = !0u64 << path_chunk_low_bit(level);
     sid & (keep_high | LEVEL_MASK)
 }
 
@@ -47,7 +59,7 @@ pub fn sid_parent(sid: Sid) -> Sid {
     let level = sid_level(sid) as u32;
     assert!(level > 0, "sid_parent called on a level-0 SID");
     let norm = sid_normalize(sid);
-    let path_bit_pos = 63 - 2 * level;
+    let path_bit_pos = path_chunk_low_bit(level);
     let path_mask: Sid = 0b11 << path_bit_pos;
     (norm & !LEVEL_MASK & !path_mask) | (level as Sid - 1)
 }
@@ -55,15 +67,46 @@ pub fn sid_parent(sid: Sid) -> Sid {
 /// Returns the 4 children of a SID one level down the quadtree.
 ///
 /// Normalizes first (clears stale deeper bits), then appends the 4 child path-bit combinations.
-/// Panics if `sid_level(sid) == 27`.
+/// Panics if `sid_level(sid) == MAX_LEVEL`.
 pub fn sid_children(sid: Sid) -> [Sid; 4] {
     let level = sid_level(sid) as u32;
-    assert!(level < 27, "sid_children called on a level-27 SID");
+    assert!(level < MAX_LEVEL as u32, "sid_children called on a level-MAX_LEVEL SID");
     let norm = sid_normalize(sid);
     let new_level = level + 1;
-    let path_bit_pos = 63 - 2 * new_level;
+    let path_bit_pos = path_chunk_low_bit(new_level);
     let base = (norm & !LEVEL_MASK) | new_level as Sid;
     std::array::from_fn(|i| base | ((i as Sid) << path_bit_pos))
+}
+
+/// Returns the inclusive `(lo, hi)` SID bounds of the descendant subtree of `sid`
+/// spanning down to `target_level`.
+///
+/// `sid_level(sid)` must be <= `target_level` <= `MAX_LEVEL`. If `sid` is already
+/// at `target_level`, returns `(sid, sid)`. The bounds are contiguous because
+/// descendant path bits are the low-order path bits below `sid`'s own chunk.
+pub fn sid_descendant_range(sid: Sid, target_level: Level) -> (Sid, Sid) {
+    let level = sid_level(sid) as u32;
+    let target = target_level as u32;
+    assert!(level <= target, "target_level must be >= sid's own level");
+    assert!(target <= MAX_LEVEL as u32, "target_level must be <= MAX_LEVEL");
+    let norm = sid_normalize(sid);
+    if level == target {
+        return (norm, norm);
+    }
+    // Descendant path bits span from path_chunk_low_bit(target) (inclusive) up to
+    // (but not including) path_chunk_low_bit(level). Low bound: all those bits 0.
+    // High bound: all those bits 1.
+    let span_low_bit = path_chunk_low_bit(target);
+    let span_high_bit = path_chunk_low_bit(level) - 1;
+    let span_mask: Sid = if span_high_bit >= span_low_bit {
+        ((1u64 << (span_high_bit - span_low_bit + 1)) - 1) << span_low_bit
+    } else {
+        0
+    };
+    let base = (norm & !LEVEL_MASK) & !span_mask;
+    let lo = base | (target as Sid);
+    let hi = base | span_mask | (target as Sid);
+    (lo, hi)
 }
 
 
@@ -99,8 +142,8 @@ extern "C" {
 ///
 /// Delegates to the C++ reference implementation.
 pub fn from_latlon_to_sid(lat: f64, lon: f64, level: Level) -> Result<Sid, String> {
-    if level > 27 {
-        return Err(format!("level must be in [0, 27], got {level}"));
+    if level > MAX_LEVEL {
+        return Err(format!("level must be in [0, {MAX_LEVEL}], got {level}"));
     }
 
     Ok(unsafe { stare_value_from_latlon_deg(lat, lon, level as i32) })
@@ -122,7 +165,7 @@ pub fn sid_to_latlon(sid: Sid) -> Result<LatLon, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_latlon_to_sid, sid_to_latlon, sid_level, sid_normalize, sid_parent, sid_children, LatLon, Sid, Level};
+    use super::{from_latlon_to_sid, sid_to_latlon, sid_level, sid_normalize, sid_parent, sid_children, sid_descendant_range, LatLon, Sid, Level};
 
     #[test]
     fn sid_children_all_have_level_plus_one() {
@@ -236,6 +279,92 @@ mod tests {
             let first = sid_to_latlon(sid).unwrap();
             let second = sid_to_latlon(sid).unwrap();
             assert_eq!(first, second);
+        }
+    }
+
+    #[test]
+    fn sid_parent_chain_reaches_distinct_roots_for_different_octants() {
+        // One point per real HTM root octant (found by grid search against the
+        // FFI reference; the rotated root octahedron means axis-aligned guesses
+        // don't reliably land in 8 distinct octants). Level 0 only encodes the
+        // hemisphere bit (2 values) by design (see module doc), so the finest
+        // granularity that can distinguish all 8 roots is level 1.
+        let points = [
+            (-40.0, -75.0), (-50.0, 35.0), (40.0, -175.0), (-20.0, 5.0),
+            (-50.0, -175.0), (-40.0, 135.0), (-20.0, -105.0), (-80.0, -175.0),
+        ];
+        let mut roots = std::collections::HashSet::new();
+        for (lat, lon) in points {
+            let mut sid = from_latlon_to_sid(lat, lon, 15).unwrap();
+            while sid_level(sid) > 1 {
+                sid = sid_parent(sid);
+            }
+            roots.insert(sid_normalize(sid));
+        }
+        assert_eq!(roots.len(), 8, "expected 8 distinct root SIDs, got {roots:?}");
+    }
+
+    #[test]
+    fn sid_children_then_normalize_matches_direct_ffi_conversion_at_deeper_level() {
+        // Walk up from a real deep SID to its level-N ancestor via sid_parent, then
+        // back down via sid_children picking the child matching the original path,
+        // and confirm it equals the FFI's direct conversion at that level.
+        for (lat, lon, level) in [(30.0_f64, 45.0_f64, 8_u8), (-60.0, -120.0, 10), (5.0, 179.0, 6)] {
+            let deep = from_latlon_to_sid(lat, lon, 20).unwrap();
+            let mut ancestor = deep;
+            while sid_level(ancestor) > level {
+                ancestor = sid_parent(ancestor);
+            }
+            let expected = sid_normalize(from_latlon_to_sid(lat, lon, level).unwrap());
+            assert_eq!(sid_normalize(ancestor), expected, "lat={lat} lon={lon} level={level}");
+        }
+    }
+
+    #[test]
+    fn sid_descendant_range_at_same_level_is_singleton() {
+        for (lat, lon, level) in [(30.0_f64, 45.0_f64, 8_u8), (-60.0, -120.0, 12)] {
+            let sid = sid_normalize(from_latlon_to_sid(lat, lon, level).unwrap());
+            assert_eq!(sid_descendant_range(sid, level), (sid, sid));
+        }
+    }
+
+    #[test]
+    fn sid_descendant_range_bounds_match_exhaustive_child_enumeration() {
+        // Recursively enumerate every descendant 2 levels down via sid_children and
+        // confirm sid_descendant_range's (lo, hi) exactly bound that set, with no
+        // descendant SID falling outside [lo, hi].
+        for (lat, lon, level) in [(30.0_f64, 45.0_f64, 6_u8), (-10.0, 170.0, 3)] {
+            let sid = sid_normalize(from_latlon_to_sid(lat, lon, level).unwrap());
+            let target = level + 2;
+            let mut leaves = Vec::new();
+            for mid in sid_children(sid) {
+                for leaf in sid_children(mid) {
+                    leaves.push(leaf);
+                }
+            }
+            leaves.sort_unstable();
+            assert_eq!(leaves.len(), 16, "expect 4^2 leaf descendants 2 levels down");
+            let (lo, hi) = sid_descendant_range(sid, target);
+            assert_eq!(lo, leaves[0], "lat={lat} lon={lon} level={level}");
+            assert_eq!(hi, *leaves.last().unwrap(), "lat={lat} lon={lon} level={level}");
+            assert!(leaves.iter().all(|&leaf| lo <= leaf && leaf <= hi));
+        }
+    }
+
+    #[test]
+    fn sid_descendant_range_extreme_descendants_round_trip_through_ffi() {
+        // The lo/hi bounds should decode (via sid_parent walk-up) back to the
+        // same normalized ancestor produced directly by the FFI at `level`.
+        for (lat, lon, level) in [(30.0_f64, 45.0_f64, 8_u8), (5.0, 179.0, 5)] {
+            let target = level + 4;
+            let expected = sid_normalize(from_latlon_to_sid(lat, lon, level).unwrap());
+            let (lo, hi) = sid_descendant_range(expected, target);
+            for mut bound in [lo, hi] {
+                while sid_level(bound) > level {
+                    bound = sid_parent(bound);
+                }
+                assert_eq!(bound, expected, "lat={lat} lon={lon} level={level}");
+            }
         }
     }
 

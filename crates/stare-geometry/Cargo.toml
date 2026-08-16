@@ -5,5 +5,6 @@ edition = "2021"
 
 [dependencies]
 stare-core = { path = "../stare-core" }
+stare-ranges = { path = "../stare-ranges" }
 anyhow = { workspace = true }
 serde = { workspace = true }

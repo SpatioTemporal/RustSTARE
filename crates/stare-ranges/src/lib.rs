@@ -40,6 +40,41 @@ impl SidRangeSet {
         self.0.is_empty()
     }
 
+    /// Builds an empty range set.
+    pub fn empty() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Builds a single canonical interval directly, without materializing every SID in between.
+    ///
+    /// `lo` must be <= `hi`; violating this returns an empty set rather than panicking,
+    /// since callers may compute `(lo, hi)` from level arithmetic where an off-by-one
+    /// elsewhere should not crash traversal.
+    pub fn from_range(lo: Sid, hi: Sid) -> Self {
+        if lo > hi {
+            return Self(Vec::new());
+        }
+        Self(vec![(lo, hi)])
+    }
+
+    /// Sorts and merges a list of (lo, hi) ranges in O(n log n), without expanding any range
+    /// into individual SIDs.
+    pub fn from_ranges(ranges: &[(Sid, Sid)]) -> Self {
+        let mut sorted: Vec<(Sid, Sid)> = ranges.iter().copied().filter(|&(lo, hi)| lo <= hi).collect();
+        sorted.sort_unstable();
+        let mut merged: Vec<(Sid, Sid)> = Vec::new();
+        for (lo, hi) in sorted {
+            if let Some(last) = merged.last_mut() {
+                if lo <= last.1.saturating_add(1) {
+                    last.1 = last.1.max(hi);
+                    continue;
+                }
+            }
+            merged.push((lo, hi));
+        }
+        Self(merged)
+    }
+
     /// O(n) merge of two sorted interval lists.
     pub fn union(a: &SidRangeSet, b: &SidRangeSet) -> SidRangeSet {
         let mut result: Vec<(Sid, Sid)> = Vec::new();
@@ -117,6 +152,38 @@ mod tests {
     #[test]
     fn from_sids_empty_produces_empty() {
         assert!(SidRangeSet::from_sids(&[]).is_empty());
+    }
+
+    #[test]
+    fn empty_produces_no_intervals() {
+        assert!(SidRangeSet::empty().is_empty());
+        assert_eq!(SidRangeSet::empty().intervals(), &[]);
+    }
+
+    #[test]
+    fn from_range_single_interval_is_returned_unchanged() {
+        assert_eq!(SidRangeSet::from_range(10, 20).intervals(), &[(10, 20)]);
+    }
+
+    #[test]
+    fn from_range_single_point_produces_singleton_interval() {
+        assert_eq!(SidRangeSet::from_range(5, 5).intervals(), &[(5, 5)]);
+    }
+
+    #[test]
+    fn from_range_inverted_bounds_produce_empty_set() {
+        assert!(SidRangeSet::from_range(20, 10).is_empty());
+    }
+
+    #[test]
+    fn from_ranges_merges_overlapping_and_adjacent_pairs() {
+        let set = SidRangeSet::from_ranges(&[(10, 20), (21, 25), (1, 5)]);
+        assert_eq!(set.intervals(), &[(1, 5), (10, 25)]);
+    }
+
+    #[test]
+    fn from_ranges_empty_input_produces_empty_set() {
+        assert!(SidRangeSet::from_ranges(&[]).is_empty());
     }
 
     #[test]
