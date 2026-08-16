@@ -275,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn root_sid_prefixes_match_scidb_layout() {
+    fn root_sid_prefixes_match_stare_layout() {
         assert_eq!(root_sid(0), 1);
         assert_eq!(root_sid(3), (3_u64 << 59) | 1);
         assert_eq!(root_sid(4), (1_u64 << 61) | 1);

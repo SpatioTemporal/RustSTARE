@@ -2,8 +2,8 @@
 
 //! # SID bit layout
 //!
-//! A STARE SID is the 64-bit "SciDB left-justified" format (see the C++ reference
-//! `EmbeddedLevelNameEncoding::getSciDBLeftJustifiedFormat()`):
+//! A STARE SID uses the canonical 64-bit STARE spatial encoding, distinct from
+//! the legacy C++ implementation's internal HTM encoding:
 //! - Bits 63–62: unused, always 0
 //! - Bit 61:     N/S hemisphere bit
 //! - Bits 60–5:  quadtree path, 2 bits per level; level L's chunk occupies bits
