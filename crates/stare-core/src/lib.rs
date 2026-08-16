@@ -37,8 +37,7 @@ extern "C" {
 
 /// Converts (lat, lon) in degrees to a STARE SID at the given level (0–27).
 ///
-/// Delegates to the C++ reference implementation. Round-trips: `sid_to_latlon` then
-/// `from_latlon_to_sid` at the same level returns the original SID.
+/// Delegates to the C++ reference implementation.
 pub fn from_latlon_to_sid(lat: f64, lon: f64, level: Level) -> Result<Sid, String> {
     if level > 27 {
         return Err(format!("level must be in [0, 27], got {level}"));
