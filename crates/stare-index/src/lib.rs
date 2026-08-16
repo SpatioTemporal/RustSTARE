@@ -7,6 +7,8 @@ pub use stare_geometry::{
     NonConvexHull, Region,
 };
 
+pub mod aggregation;
+
 pub struct IndexConfig {
     pub default_level: Level,
     pub samples_per_dim: usize,
