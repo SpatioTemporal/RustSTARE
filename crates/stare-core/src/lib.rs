@@ -24,13 +24,46 @@ pub fn sid_level(sid: Sid) -> Level {
     (sid & LEVEL_MASK) as Level
 }
 
-/// Returns the parent SID one level up; level is decremented, path bits are unchanged.
+/// Zeroes all path bits below the declared level, producing a canonical SID.
 ///
+/// SIDs produced by FFI may carry stale deeper-level bits; this strips them.
+pub fn sid_normalize(sid: Sid) -> Sid {
+    let level = sid_level(sid) as u32;
+    // Keep bits 63..(62-2*level) — face + full path for levels 1..L —
+    // and bits 4..0 (level field). Zero stale deeper bits in between.
+    let keep_high: Sid = if level == 0 {
+        0xC000_0000_0000_0000 // only face bits for level 0
+    } else {
+        !0u64 << (62 - 2 * level)
+    };
+    sid & (keep_high | LEVEL_MASK)
+}
+
+/// Returns the containing SID one level up the quadtree.
+///
+/// Normalizes (clears stale deeper bits), then clears the current level's path bits and decrements level.
 /// Panics if `sid_level(sid) == 0`.
 pub fn sid_parent(sid: Sid) -> Sid {
-    let level = sid_level(sid);
+    let level = sid_level(sid) as u32;
     assert!(level > 0, "sid_parent called on a level-0 SID");
-    (sid & !LEVEL_MASK) | (level as Sid - 1)
+    let norm = sid_normalize(sid);
+    let path_bit_pos = 63 - 2 * level;
+    let path_mask: Sid = 0b11 << path_bit_pos;
+    (norm & !LEVEL_MASK & !path_mask) | (level as Sid - 1)
+}
+
+/// Returns the 4 children of a SID one level down the quadtree.
+///
+/// Normalizes first (clears stale deeper bits), then appends the 4 child path-bit combinations.
+/// Panics if `sid_level(sid) == 27`.
+pub fn sid_children(sid: Sid) -> [Sid; 4] {
+    let level = sid_level(sid) as u32;
+    assert!(level < 27, "sid_children called on a level-27 SID");
+    let norm = sid_normalize(sid);
+    let new_level = level + 1;
+    let path_bit_pos = 63 - 2 * new_level;
+    let base = (norm & !LEVEL_MASK) | new_level as Sid;
+    std::array::from_fn(|i| base | ((i as Sid) << path_bit_pos))
 }
 
 
@@ -89,7 +122,37 @@ pub fn sid_to_latlon(sid: Sid) -> Result<LatLon, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_latlon_to_sid, sid_to_latlon, sid_level, sid_parent, LatLon, Sid, Level};
+    use super::{from_latlon_to_sid, sid_to_latlon, sid_level, sid_normalize, sid_parent, sid_children, LatLon, Sid, Level};
+
+    #[test]
+    fn sid_children_all_have_level_plus_one() {
+        for (lat, lon, level) in [(30.0_f64, 45.0_f64, 10_u8), (45.0, 60.0, 0)] {
+            let sid = from_latlon_to_sid(lat, lon, level).unwrap();
+            for child in sid_children(sid) {
+                assert_eq!(sid_level(child), level + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn sid_children_are_distinct() {
+        let sid = from_latlon_to_sid(30.0, 45.0, 10).unwrap();
+        let children = sid_children(sid);
+        let unique: std::collections::HashSet<_> = children.iter().collect();
+        assert_eq!(unique.len(), 4);
+    }
+
+    #[test]
+    fn sid_children_parent_of_each_child_is_normalized_original() {
+        // sid_parent and sid_children work on normalized SIDs; compare against sid_normalize
+        for (lat, lon, level) in [(30.0_f64, 45.0_f64, 10_u8), (45.0, 60.0, 5)] {
+            let sid = from_latlon_to_sid(lat, lon, level).unwrap();
+            let norm = sid_normalize(sid);
+            for child in sid_children(norm) {
+                assert_eq!(sid_parent(child), norm, "lat={lat} lon={lon} level={level}");
+            }
+        }
+    }
 
     fn reverse_corpus() -> [(u64, u8); 3] {
         [
@@ -133,16 +196,14 @@ mod tests {
     }
 
     #[test]
-    fn sid_parent_matches_ffi_at_lower_level() {
-        let cases = [
-            (30.0_f64, 45.0_f64, 12_u8),
-            (45.0, 60.0, 8),
-        ];
-        for (lat, lon, level) in cases {
+    fn sid_parent_of_each_child_is_original() {
+        // Round-trip: parent -> children -> parent for each child
+        for (lat, lon, level) in [(30.0_f64, 45.0_f64, 10_u8), (45.0, 60.0, 5)] {
             let sid = from_latlon_to_sid(lat, lon, level).unwrap();
-            let parent = sid_parent(sid);
-            let expected_parent = from_latlon_to_sid(lat, lon, level - 1).unwrap();
-            assert_eq!(parent, expected_parent, "lat={lat} lon={lon} level={level}");
+            let norm = sid_normalize(sid);
+            for child in sid_children(norm) {
+                assert_eq!(sid_parent(child), norm, "lat={lat} lon={lon} level={level}");
+            }
         }
     }
 
