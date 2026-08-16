@@ -6,7 +6,7 @@
 //! - Bit 63:    face (hemisphere/octant, MSB)
 //! - Bit 62:    face (second bit)
 //! - Bits 61–6: quadtree path, 2 bits per level (level 1 = bits 61–60, level L = bits (63−2L)..(62−2L))
-//! - Bits 5–0:  embedded level (0–27); `levelMask = 0x3F`
+//! - Bits 4–0:  embedded level (0–27); `LEVEL_MASK = 0x1F`
 //!
 //! All bit manipulation of SIDs lives in this module.
 

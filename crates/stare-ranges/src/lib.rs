@@ -56,7 +56,7 @@ impl SidRangeSet {
                 (None, None) => break,
             };
             if let Some(last) = result.last_mut() {
-                if lo <= last.1 + 1 {
+                if lo <= last.1.saturating_add(1) {
                     last.1 = last.1.max(hi);
                 } else {
                     result.push((lo, hi));
@@ -99,7 +99,7 @@ impl SidRangeSet {
                 if b.0[j].0 > lo {
                     result.push((lo, b.0[j].0 - 1));
                 }
-                lo = b.0[j].1 + 1;
+                lo = b.0[j].1.saturating_add(1);
                 j += 1;
             }
             if lo <= hi {
