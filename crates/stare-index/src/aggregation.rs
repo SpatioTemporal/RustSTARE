@@ -101,3 +101,34 @@ pub fn intersection(sets: &[&[Sid]]) -> Result<Vec<Sid>, String> {
 
     Ok(result.into_iter().collect())
 }
+
+/// Computes the set difference (a - b): SIDs in `a` but not in `b`.
+///
+/// # Arguments
+/// * `a` - The base set
+/// * `b` - The set to subtract
+///
+/// # Returns
+/// * `Vec<Sid>` - Sorted SIDs in `a` but not in `b`
+///
+/// # Complexity
+/// O((|a| + |b|) log(|b|))
+///
+/// # Example
+/// ```
+/// use stare_index::aggregation::difference;
+/// let a = vec![1, 2, 3];
+/// let b = vec![2, 4];
+/// let result = difference(&a, &b);
+/// assert_eq!(result, vec![1, 3]);
+/// ```
+pub fn difference(a: &[Sid], b: &[Sid]) -> Vec<Sid> {
+    let b_set: BTreeSet<Sid> = b.iter().cloned().collect();
+    let mut result = BTreeSet::new();
+    for &sid in a {
+        if !b_set.contains(&sid) {
+            result.insert(sid);
+        }
+    }
+    result.into_iter().collect()
+}
