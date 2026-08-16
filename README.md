@@ -8,7 +8,7 @@ It lives alongside the C++ STARE implementation and the Python bindings in `pyst
 
 - `crates/stare-core`: SID primitives, lat/lon conversion, and the FFI bridge to the reference STARE implementation
 - `crates/stare-geometry`: spherical geometry and hull coverage helpers
-- `crates/stare-index`: region-to-SID aggregation and SID set conversions
+- `crates/stare-ranges`: `SidRangeSet` interval type and O(n) set operations
 - `crates/stare-bench`: Criterion benchmarks for the Rust implementation
 
 ## Working conventions
