@@ -12,3 +12,6 @@
 
 # Workstation-local VS Code settings
 /.vscode/settings.json
+
+# Local working notes
+/.agent-notes/
