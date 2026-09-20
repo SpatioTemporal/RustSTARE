@@ -81,34 +81,35 @@ fn root_sids() -> [Sid; 8] {
 }
 
 /// Recursively classifies `sid` (and, if `Partial`, its children) against the
-/// polygon, collecting `Full` trixels (always) and `Partial` trixels (only at
-/// `target_level`, and only if `include_partial`).
-fn traverse_node(
+/// polygon, appending `Full` trixels (always) and `Partial` trixels (only at
+/// `target_level`, and only if `include_partial`) to `out`.
+///
+/// Appends rather than returning a set so the caller coalesces once; merging
+/// per child would be quadratic in the number of emitted ranges.
+fn collect_node_ranges(
     sid: Sid,
     vertices: (Vec3, Vec3, Vec3),
     target_level: Level,
     polygon_vertices: &[Vec3],
     constraints: &ConvexConstraints,
     include_partial: bool,
-) -> SidRangeSet {
+    out: &mut Vec<(Sid, Sid)>,
+) {
     let level = sid_level(sid);
     let mark = classify_trixel(vertices, polygon_vertices, constraints);
 
     match mark {
-        Mark::Reject => SidRangeSet::empty(),
+        Mark::Reject => {}
         Mark::Full => {
             // FULL always stops recursion (regardless of level) and expands to
             // the full descendant span at target_level.
-            let (lo, hi) = sid_descendant_range(sid, target_level.max(level));
-            SidRangeSet::from_range(lo, hi)
+            out.push(sid_descendant_range(sid, target_level.max(level)));
         }
         Mark::Partial => {
             if level >= target_level {
                 // Leaf level reached while still partial: include iff boundary requested.
                 if include_partial {
-                    SidRangeSet::from_range(sid, sid)
-                } else {
-                    SidRangeSet::empty()
+                    out.push((sid, sid));
                 }
             } else {
                 // NOTE: do not "collect and return early" here even though PARTIAL
@@ -123,19 +124,17 @@ fn traverse_node(
                 let w2 = (v0 + v1).normalize();
                 let child_vertices = [(v0, w2, w1), (v1, w0, w2), (v2, w1, w0), (w0, w1, w2)];
                 let children = sid_children(sid);
-                let mut result = SidRangeSet::empty();
                 for i in 0..4 {
-                    let child_result = traverse_node(
+                    collect_node_ranges(
                         children[i],
                         child_vertices[i],
                         target_level,
                         polygon_vertices,
                         constraints,
                         include_partial,
+                        out,
                     );
-                    result = SidRangeSet::union(&result, &child_result);
                 }
-                result
             }
         }
     }
@@ -150,19 +149,19 @@ pub(crate) fn traverse(
 ) -> SidRangeSet {
     let roots = root_sids();
     let trixels = root_trixels();
-    let mut result = SidRangeSet::empty();
+    let mut ranges: Vec<(Sid, Sid)> = Vec::new();
     for i in 0..8 {
-        let child_result = traverse_node(
+        collect_node_ranges(
             roots[i],
             trixels[i],
             target_level,
             polygon_vertices,
             constraints,
             include_partial,
+            &mut ranges,
         );
-        result = SidRangeSet::union(&result, &child_result);
     }
-    result
+    SidRangeSet::from_ranges(&ranges)
 }
 
 #[cfg(test)]
@@ -183,6 +182,17 @@ mod tests {
             })
             .collect();
         ConvexConstraints { half_spaces }
+    }
+
+    /// A CCW triangle strictly inside `tri`, small enough that none of `tri`'s
+    /// own vertices fall within it.
+    fn shrunk_triangle(tri: (Vec3, Vec3, Vec3)) -> Vec<Vec3> {
+        let (t0, t1, t2) = tri;
+        let c = (t0 + t1 + t2).normalize();
+        [t0, t1, t2]
+            .iter()
+            .map(|&t| (t + c + c + c).normalize())
+            .collect()
     }
 
     #[test]
@@ -313,16 +323,94 @@ mod tests {
     }
 
     #[test]
-    fn traverse_never_recurses_past_max_level() {
-        let polygon = vec![
-            Vec3::from_latlon(stare_core::LatLon::new(-1.0, -1.0)),
-            Vec3::from_latlon(stare_core::LatLon::new(-1.0, 1.0)),
-            Vec3::from_latlon(stare_core::LatLon::new(1.0, 0.0)),
-        ];
+    fn collect_node_ranges_at_max_level_emits_the_leaf_instead_of_subdividing() {
+        // `sid_children` panics at MAX_LEVEL, so this leaf guard is the only
+        // thing keeping traversal off it. `sid` and `vertices` are independent
+        // inputs here, so a coarse trixel carrying a MAX_LEVEL level field
+        // exercises the guard without a level-27 traversal.
+        let trixel = root_trixels()[0];
+        let polygon = shrunk_triangle(trixel);
         let constraints = triangle_constraints(&polygon);
-        // target_level == MAX_LEVEL must not panic (sid_children panics at MAX_LEVEL).
-        let result = traverse(&polygon, &constraints, stare_core::MAX_LEVEL, true);
-        assert!(!result.is_empty());
+        assert_eq!(
+            classify_trixel(trixel, &polygon, &constraints),
+            Mark::Partial
+        );
+
+        let sid = (root_sids()[0] & !0x1Fu64) | stare_core::MAX_LEVEL as Sid;
+        let mut boundary = Vec::new();
+        collect_node_ranges(
+            sid,
+            trixel,
+            stare_core::MAX_LEVEL,
+            &polygon,
+            &constraints,
+            true,
+            &mut boundary,
+        );
+        assert_eq!(boundary, vec![(sid, sid)]);
+
+        let mut interior = Vec::new();
+        collect_node_ranges(
+            sid,
+            trixel,
+            stare_core::MAX_LEVEL,
+            &polygon,
+            &constraints,
+            false,
+            &mut interior,
+        );
+        assert!(interior.is_empty());
+    }
+
+    #[test]
+    fn collect_node_ranges_emits_ascending_disjoint_ranges() {
+        // Measured, not assumed: depth-first traversal visits roots and
+        // children in ascending SID order, so the emitted ranges need only be
+        // coalesced, never sorted or merged pairwise.
+        let big = vec![
+            Vec3::from_latlon(stare_core::LatLon::new(-20.0, -20.0)),
+            Vec3::from_latlon(stare_core::LatLon::new(-20.0, 20.0)),
+            Vec3::from_latlon(stare_core::LatLon::new(20.0, 0.0)),
+        ];
+        let near_pole = vec![
+            Vec3::from_latlon(stare_core::LatLon::new(80.0, 0.0)),
+            Vec3::from_latlon(stare_core::LatLon::new(80.0, 120.0)),
+            Vec3::from_latlon(stare_core::LatLon::new(80.0, 240.0)),
+        ];
+        let tiny = shrunk_triangle(root_trixels()[5]);
+
+        for polygon in [&big, &near_pole, &tiny] {
+            let constraints = triangle_constraints(polygon);
+            for target_level in 1..=6 {
+                for include_partial in [false, true] {
+                    let roots = root_sids();
+                    let trixels = root_trixels();
+                    let mut ranges: Vec<(Sid, Sid)> = Vec::new();
+                    for i in 0..8 {
+                        collect_node_ranges(
+                            roots[i],
+                            trixels[i],
+                            target_level,
+                            polygon,
+                            &constraints,
+                            include_partial,
+                            &mut ranges,
+                        );
+                    }
+                    for &(lo, hi) in &ranges {
+                        assert!(lo <= hi, "emitted inverted range ({lo}, {hi})");
+                    }
+                    for pair in ranges.windows(2) {
+                        assert!(
+                            pair[0].1 < pair[1].0,
+                            "level {target_level}: emitted {:?} before {:?}",
+                            pair[0],
+                            pair[1]
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -9,6 +9,35 @@ question has been the more useful one so far.
 
 ## Unreleased
 
+### Changed
+
+#### Quadratic range accumulation in HTM traversal
+
+`traverse_node` merged each child's result into an accumulator with
+`SidRangeSet::union`, which allocates a fresh `Vec` and copies the whole
+accumulator on every call — quadratic in the number of emitted ranges, and paid
+once per interior node of the traversal. It now appends into a single
+`Vec<(Sid, Sid)>` (`collect_node_ranges`) that the top-level `traverse`
+coalesces once via `SidRangeSet::from_ranges`.
+
+The prior write-up asserted, by reasoning only, that traversal emits ranges in
+ascending, disjoint order. That is now **measured** by
+`collect_node_ranges_emits_ascending_disjoint_ranges`, over three polygons ×
+levels 1–6 × both `include_partial` settings. It holds: `root_sids` and
+`sid_children` are both ascending in SID order, and every emitted range carries
+the same level field (`target_level`), so integer order equals path order.
+
+Full `cargo test` in debug went from ~230 s to ~8 s, almost all of it from
+`traverse_never_recurses_past_max_level`. That test bought a single
+"does not panic" assertion with a complete level-27 traversal; it is replaced
+by `collect_node_ranges_at_max_level_emits_the_leaf_instead_of_subdividing`,
+a direct unit test on the recursion guard. Both new tests were mutation-checked
+(weaken the guard to `level > target_level`; reverse the child visit order).
+
+- *Found by:* profiling which test dominated the suite, not by a failure.
+- *Missed because:* no test asserted anything about traversal's emission order
+  or cost, and the coverage results were correct either way.
+
 ### Fixed
 
 #### Antipodal false positive in spherical arc intersection (`ad025a9`)
