@@ -95,6 +95,25 @@ fn fixture_corpus_covers_pole_dateline_and_both_hemispheres() {
     );
 }
 
+/// Cases where Rust deliberately differs from C++, with the reason.
+///
+/// The C++ implementation is a reference, not an oracle. A disagreement is a
+/// finding to investigate, not automatically a Rust defect —
+/// `coverage_properties.rs` holds the implementation-independent semantics that
+/// decide which side is right. When those properties show C++ is wrong, record
+/// the case here with a justification and in `CHANGELOG.md`; do not change Rust
+/// to match.
+///
+/// Empty so far: no C++ defect has been confirmed.
+const KNOWN_DIVERGENCES: &[(&str, u8, &str)] = &[];
+
+fn divergence_reason(name: &str, level: u8) -> Option<&'static str> {
+    KNOWN_DIVERGENCES
+        .iter()
+        .find(|(n, l, _)| *n == name && *l == level)
+        .map(|(_, _, reason)| *reason)
+}
+
 #[test]
 fn convex_boundary_matches_cpp_convex_hull_cover() {
     let (polygons, cases) = parse();
@@ -118,14 +137,26 @@ fn convex_boundary_matches_cpp_convex_hull_cover() {
         );
         let expected = coalesce(case.intervals.clone());
 
-        assert_eq!(
-            actual_canonical,
-            expected,
-            "polygon={} level={}: {} intervals vs C++ {}",
-            case.name,
-            case.level,
-            actual_canonical.len(),
-            expected.len()
-        );
+        match divergence_reason(&case.name, case.level) {
+            Some(reason) => assert_ne!(
+                actual_canonical, expected,
+                "polygon={} level={} is recorded in KNOWN_DIVERGENCES ({reason}) \
+                 but now matches C++; remove the entry",
+                case.name, case.level
+            ),
+            None => assert_eq!(
+                actual_canonical,
+                expected,
+                "polygon={} level={}: Rust produced {} intervals, C++ {}. \
+                 This is a DISAGREEMENT, not automatically a Rust bug. Decide which \
+                 side is correct using the semantic properties in \
+                 coverage_properties.rs. If C++ is the wrong one, add this case to \
+                 KNOWN_DIVERGENCES with a reason instead of changing Rust to match.",
+                case.name,
+                case.level,
+                actual_canonical.len(),
+                expected.len()
+            ),
+        }
     }
 }

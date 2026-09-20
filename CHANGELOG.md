@@ -75,6 +75,17 @@ Correct layout:
 
 ### Added
 
+- **Implementation-independent coverage property tests** for hull coverage:
+  conservativeness (every interior point is covered), tightness (nothing far
+  outside the polygon is covered), interior soundness, interior ⊆ boundary, and
+  refinement monotonicity across levels. These are checked against the
+  definition of coverage, not against any other implementation, and they
+  establish a layer of authority above C++ parity — the C++ reference can
+  itself be wrong.
+
+  Verified by mutation: re-introducing the antipodal defect makes the tightness
+  property fail on its own, with no reference to C++.
+
 - **C++ reference fixture generator** (`9610040`) at
   `tools/fixture-gen/gen_fixtures.cpp`, run manually via `just fixtures`. It
   links the prebuilt STARE static library and emits checked-in fixtures under
@@ -99,6 +110,16 @@ Correct layout:
 
 ### Changed
 
+- C++ hull parity is no longer asserted as plain equality. Divergences are
+  routed through a `KNOWN_DIVERGENCES` list requiring a written justification,
+  and the failure message directs the reader to the semantic properties to
+  decide which implementation is correct. The C++ implementation is a
+  reference, not an oracle; asserting equality against it would have locked any
+  C++ defect into RustSTARE and made fixing it look like a regression.
+  The list is currently empty — no C++ defect has been confirmed.
+- The three-layer test hierarchy and the translation
+  policy: reimplement from semantics, conform on encoding, never tune a
+  tolerance to make fixtures pass.
 - Bits 6:5 are the
   legitimate level-27 path chunk.
 - `stare-core`'s module doc now describes the real bit layout (level 0 is the
