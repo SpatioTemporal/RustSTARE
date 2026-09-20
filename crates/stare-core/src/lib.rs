@@ -482,9 +482,8 @@ mod tests {
     /// A global lat/lon sweep, coarse enough to stay fast but dense enough to
     /// land in every root octant and on both sides of the dateline.
     fn conversion_corpus() -> impl Iterator<Item = (f64, f64)> {
-        (0..13).flat_map(|i| {
-            (0..17).map(move |j| (-84.0 + 14.0 * i as f64, -180.0 + 21.0 * j as f64))
-        })
+        (0..13)
+            .flat_map(|i| (0..17).map(move |j| (-84.0 + 14.0 * i as f64, -180.0 + 21.0 * j as f64)))
     }
 
     #[test]
