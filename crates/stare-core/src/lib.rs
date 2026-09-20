@@ -5,14 +5,14 @@
 //! A STARE SID uses the canonical 64-bit STARE spatial encoding, distinct from
 //! the legacy C++ implementation's internal HTM encoding:
 //! - Bits 63–62: unused, always 0
-//! - Bit 61:     N/S hemisphere bit
-//! - Bits 60–5:  quadtree path, 2 bits per level; level L's chunk occupies bits
-//!               (62−2L)..(61−2L), so level 1 = bits 60–59, level 27 = bits 8–7
+//! - Bits 61–59: face — the 3-bit level-0 field selecting one of the 8 HTM root
+//!               octants (high bit = N/S hemisphere, low 2 bits = octant)
+//! - Bits 58–5:  quadtree path, 2 bits per level; level L's chunk occupies bits
+//!               (60−2L)..(59−2L), so level 1 = bits 58–57, level 27 = bits 6–5
 //! - Bits 4–0:   embedded level (0–27); `LEVEL_MASK = 0x1F`
 //!
-//! The root octant (one of the 8 HTM root triangles) is selected by the
-//! hemisphere bit together with level 1's path chunk (3 bits, 8 combinations);
-//! level 0 alone only carries the hemisphere bit.
+//! Level 0 is the face field alone and already distinguishes all 8 root
+//! octants, so the 27 path chunks below it are levels 1 through `MAX_LEVEL`.
 //!
 //! All bit manipulation of SIDs lives in this module.
 
@@ -35,9 +35,10 @@ pub fn sid_level(sid: Sid) -> Level {
 
 /// Returns the bit position of the low bit of level `level`'s 2-bit path chunk.
 ///
-/// Also valid for `level == 0`, where it points at the hemisphere bit (61).
+/// Also valid for `level == 0`, where it points at the low bit of the 3-bit
+/// face field (59) rather than at a 2-bit chunk.
 fn path_chunk_low_bit(level: u32) -> u32 {
-    61 - 2 * level
+    59 - 2 * level
 }
 
 /// Zeroes all path bits below the declared level, producing a canonical SID.
@@ -45,7 +46,7 @@ fn path_chunk_low_bit(level: u32) -> u32 {
 /// Non-canonical SIDs may carry stale deeper-level bits; this strips them.
 pub fn sid_normalize(sid: Sid) -> Sid {
     let level = sid_level(sid) as u32;
-    // Keep bits 63..path_chunk_low_bit(level) — hemisphere + full path for
+    // Keep bits 63..path_chunk_low_bit(level) — face + full path for
     // levels 1..level — and bits 4..0 (level field). Zero stale deeper bits.
     let keep_high: Sid = !0u64 << path_chunk_low_bit(level);
     sid & (keep_high | LEVEL_MASK)
@@ -371,10 +372,8 @@ mod tests {
     #[test]
     fn sid_parent_chain_reaches_distinct_roots_for_different_octants() {
         // One point per real HTM root octant (found by grid search against the
-        // Checked-in C++ reference fixtures; the rotated root octahedron means axis-aligned guesses
-        // don't reliably land in 8 distinct octants). Level 0 only encodes the
-        // hemisphere bit (2 values) by design (see module doc), so the finest
-        // granularity that can distinguish all 8 roots is level 1.
+        // checked-in C++ reference fixtures; the rotated root octahedron means
+        // axis-aligned guesses don't reliably land in 8 distinct octants).
         let points = [
             (-40.0, -75.0),
             (-50.0, 35.0),
@@ -388,7 +387,7 @@ mod tests {
         let mut roots = std::collections::HashSet::new();
         for (lat, lon) in points {
             let mut sid = from_latlon_to_sid(lat, lon, 15).unwrap();
-            while sid_level(sid) > 1 {
+            while sid_level(sid) > 0 {
                 sid = sid_parent(sid);
             }
             roots.insert(sid_normalize(sid));
@@ -476,6 +475,39 @@ mod tests {
                     bound = sid_parent(bound);
                 }
                 assert_eq!(bound, expected, "lat={lat} lon={lon} level={level}");
+            }
+        }
+    }
+
+    /// A global lat/lon sweep, coarse enough to stay fast but dense enough to
+    /// land in every root octant and on both sides of the dateline.
+    fn conversion_corpus() -> impl Iterator<Item = (f64, f64)> {
+        (0..13).flat_map(|i| {
+            (0..17).map(move |j| (-84.0 + 14.0 * i as f64, -180.0 + 21.0 * j as f64))
+        })
+    }
+
+    #[test]
+    fn converted_sid_at_max_level_is_canonical() {
+        // Below MAX_LEVEL the conversion deliberately keeps the full level-27
+        // geolocation path, so only a MAX_LEVEL SID is expected to be canonical.
+        for (lat, lon) in conversion_corpus() {
+            let sid = from_latlon_to_sid(lat, lon, MAX_LEVEL).unwrap();
+            assert_eq!(sid, sid_normalize(sid), "lat={lat} lon={lon}");
+        }
+    }
+
+    #[test]
+    fn converted_sid_lies_within_its_own_descendant_range_at_every_level() {
+        for (lat, lon) in conversion_corpus() {
+            let deep = from_latlon_to_sid(lat, lon, MAX_LEVEL).unwrap();
+            for level in 0..=MAX_LEVEL {
+                let sid = sid_normalize(from_latlon_to_sid(lat, lon, level).unwrap());
+                let (lo, hi) = sid_descendant_range(sid, MAX_LEVEL);
+                assert!(
+                    lo <= deep && deep <= hi,
+                    "lat={lat} lon={lon} level={level}: {deep:#x} outside [{lo:#x}, {hi:#x}]"
+                );
             }
         }
     }

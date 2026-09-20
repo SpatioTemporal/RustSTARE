@@ -66,18 +66,14 @@ pub(crate) fn classify_trixel(
     }
 }
 
-/// Returns the 8 real HTM root SIDs at level 1 (hemisphere bit + first path
-/// chunk), in the same S0..S3, N0..N3 order as `geometry::root_trixels`.
-///
-/// Level 0 alone cannot distinguish the 8 root octants (see `stare_core`'s
-/// module doc); level 1 is the coarsest level that can, so it is the
-/// effective traversal root here.
+/// Returns the 8 HTM root SIDs at level 0 (the 3-bit face field), in the same
+/// S0..S3, N0..N3 order as `geometry::root_trixels`.
 fn root_sids() -> [Sid; 8] {
     let mut out = [0u64; 8];
     let mut idx = 0;
     for hemi in 0..2u64 {
         for chunk in 0..4u64 {
-            out[idx] = (hemi << 61) | (chunk << 59) | 1u64;
+            out[idx] = (hemi << 61) | (chunk << 59);
             idx += 1;
         }
     }
@@ -191,10 +187,10 @@ mod tests {
 
     #[test]
     fn root_sids_match_root_trixels_geometry_for_each_face() {
-        // Cross-check that root_sids()[i] (a real SID at level 1) actually
+        // Cross-check that root_sids()[i] (a real SID at level 0) actually
         // classifies as inside root_trixels()[i] (its matching geometric
-        // triangle), using a point derived directly from the SID via the FFI
-        // reference — this validates the S0..N3 ordering and child-index
+        // triangle), using a point derived directly from the SID via
+        // stare-core — this validates the S0..N3 ordering and child-index
         // convention line up between stare-core's bit layout and this crate's
         // rotated vertex table.
         let roots = root_sids();
