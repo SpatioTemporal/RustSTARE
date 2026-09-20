@@ -151,11 +151,18 @@ pub(crate) fn point_in_spherical_triangle(p: Vec3, tri: (Vec3, Vec3, Vec3)) -> b
     })
 }
 
+/// Tests whether `p`, assumed to lie on the great circle with normal `normal`,
+/// falls on the arc running from `a0` to `a1`. Valid for arcs shorter than 180°.
+fn point_on_arc(p: Vec3, a0: Vec3, a1: Vec3, normal: Vec3) -> bool {
+    a0.cross(&p).dot(&normal) >= 0.0 && p.cross(&a1).dot(&normal) >= 0.0
+}
+
 /// Tests whether great-circle arc `(a0, a1)` crosses great-circle arc `(b0, b1)`.
 ///
-/// Uses the standard "each endpoint of one segment is on a different side of
-/// the other segment's great circle, and vice versa" test, which avoids
-/// computing exact intersection points.
+/// The planar "endpoints straddle the other segment's plane" test is necessary
+/// but not sufficient on a sphere: two great circles meet at a pair of
+/// antipodal points and the straddle test holds at either, so an arc on the far
+/// side of the sphere would otherwise report a false intersection.
 pub(crate) fn great_circle_segments_intersect(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> bool {
     let normal_a = a0.cross(&a1);
     let normal_b = b0.cross(&b1);
@@ -167,7 +174,20 @@ pub(crate) fn great_circle_segments_intersect(a0: Vec3, a1: Vec3, b0: Vec3, b1: 
     let a0_side = side(normal_b, a0);
     let a1_side = side(normal_b, a1);
 
-    (b0_side * b1_side <= 0.0) && (a0_side * a1_side <= 0.0)
+    if b0_side * b1_side > 0.0 || a0_side * a1_side > 0.0 {
+        return false;
+    }
+
+    let line = normal_a.cross(&normal_b);
+    if line.magnitude() < 1e-15 {
+        // Coincident or degenerate great circles: no isolated crossing point.
+        return false;
+    }
+    let forward = line.normalize();
+    let backward = Vec3::new(-forward.x, -forward.y, -forward.z);
+
+    (point_on_arc(forward, a0, a1, normal_a) && point_on_arc(forward, b0, b1, normal_b))
+        || (point_on_arc(backward, a0, a1, normal_a) && point_on_arc(backward, b0, b1, normal_b))
 }
 
 #[cfg(test)]
@@ -257,6 +277,29 @@ mod tests {
         let centroid = (v0 + v1 + v2).normalize();
         let antipode = -centroid;
         assert!(!point_in_spherical_triangle(antipode, (v0, v1, v2)));
+    }
+
+    #[test]
+    fn great_circle_segments_intersect_is_false_for_antipodal_arcs() {
+        // Two short arcs on opposite sides of the sphere. Their great circles do
+        // cross, so each arc's endpoints straddle the other's plane, but the
+        // crossings are both far away — the arcs themselves never meet.
+        let ll = |lat: f64, lon: f64| Vec3::from_latlon(LatLon::new(lat, lon));
+        let a0 = ll(-2.0, 179.0);
+        let a1 = ll(2.0, 179.0);
+        let b0 = ll(0.0, 177.0);
+        let b1 = ll(0.0, 181.0);
+        assert!(
+            great_circle_segments_intersect(a0, a1, b0, b1),
+            "control: these arcs really do cross"
+        );
+
+        let c0 = ll(-2.0, -1.0);
+        let c1 = ll(2.0, -1.0);
+        assert!(
+            !great_circle_segments_intersect(c0, c1, b0, b1),
+            "arc antipodal to the crossing region must not report an intersection"
+        );
     }
 
     #[test]
