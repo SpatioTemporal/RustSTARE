@@ -1,0 +1,128 @@
+# Changelog
+
+Notable changes to RustSTARE. Newest first.
+
+One of the stated goals of the Rust rewrite is to find bugs in (or inherited
+from) the C++ STARE reference, so defect entries below record not just the fix
+but **how it was found** and **why existing tests missed it**. That second
+question has been the more useful one so far.
+
+## Unreleased
+
+### Fixed
+
+#### Antipodal false positive in spherical arc intersection (`ad025a9`)
+
+`great_circle_segments_intersect` used the planar segment-straddle test: each
+segment's endpoints lie on opposite sides of the other segment's plane. On a
+sphere that is necessary but **not sufficient** — two great circles meet at a
+pair of *antipodal* points, and the straddle test is satisfied at either one.
+An arc on the far side of the sphere therefore reported a false crossing.
+
+`classify_trixel` consequently marked trixels antipodal to the polygon as
+`Partial`, so `convex_boundary` covered regions on the opposite side of the
+Earth. For a polygon centred at (0°, 179°) at level 4, the Rust cover had 8
+intervals against the C++ reference's 4; the extras decoded to roughly
+(−1.3°, 351°) and (6.9°, 0.4°).
+
+This was a **false-positive correctness bug, not merely over-fetch**: a
+SID-membership post-filter tests each record's SID against the query cover, so
+records from the antipodal region would have been accepted as matches.
+
+The fix computes the actual crossing point and requires it to lie on both arcs,
+testing both antipodal candidates.
+
+- *Found by:* the new C++ reference hull fixtures, on first run.
+- *Missed because:* every `stare-geometry` test was self-consistency only —
+  all 27 passed both before and after the fix.
+
+#### Hull covers emitted one resolution level too coarse (`82310da`)
+
+`stare-geometry::root_sids()` rooted traversal at level 1, so the traversal
+reached label level *N* after only *N*−1 subdivisions, while the conversion
+path reaches level *N* after *N*. Emitted SIDs therefore carried level fields
+that disagreed with their own path bits, and covers were one level coarser than
+requested. Roots are level 0 (the 3-bit face field), not level 1.
+
+- *Found by:* knock-on analysis while fixing the encoding off-by-one below.
+- *Missed because:* self-consistency tests again — all 27 passed before and
+  after.
+
+#### SID path-chunk bit off-by-one (`82310da`)
+
+`path_chunk_low_bit` was `61 - 2*level`, which treated the face field's low two
+bits as "level 1" and the hemisphere bit alone as "level 0". That shifted every
+SID bit operation one level relative to the conversion, which writes the face at
+bits 61:59 and then subdivision *k* at bit `59 - 2k`. The real level-27 chunk at
+bits 6:5 fell outside every mask.
+
+Measured over 40,000 level-27 conversions: **29,944 (75%) were non-canonical**
+(`sid != sid_normalize(sid)`) and the same 29,944 fell **outside their own**
+`sid_descendant_range`. A `contains` predicate built on this would have silently
+dropped about 75% of level-27 records.
+
+Correct layout:
+
+```
+[63:62] unused | [61:59] face = level 0 | [58:7] path | [6:5] level 27 | [4:0] level
+```
+
+- *Found by:* a C++ spike comparing `STARE::ValueFromLatLonDegrees` bit patterns
+  against the Rust conversion over a 200×200 global grid.
+- *Missed because:* no test crossed the conversion/bit-operation boundary, and
+  none checked canonicality after a conversion. All 28 `stare-core` tests
+  passed.
+
+### Added
+
+- **C++ reference fixture generator** (`9610040`) at
+  `tools/fixture-gen/gen_fixtures.cpp`, run manually via `just fixtures`. It
+  links the prebuilt STARE static library and emits checked-in fixtures under
+  `fixtures/`. Deliberately *not* a build dependency and *not* a `build.rs`.
+  Output is deterministic.
+- **Point conversion parity tests** — 6,384 (lat, lon, level) cases from a
+  global sweep plus poles and dateline, at every level 0–27. Rust matches the
+  C++ reference bit-for-bit on both forward and reverse conversion.
+- **Hull coverage parity tests** — 4 polygons (mid-latitude, dateline-crossing,
+  polar, southern) at levels 4–10. This is the first time hull coverage has been
+  compared against the C++ reference at all.
+
+  C++ `ConvexHull` runs with `varlen=true` and returns unsorted
+  *multi-resolution* trixels, while Rust returns a `SidRangeSet` at a single
+  level. Both sides are reduced to canonical path-space intervals — drop the 5
+  level bits, zero-fill descendant bits for `lo` and one-fill for `hi` — then
+  sorted and coalesced. That representation is independent of the level each
+  trixel was emitted at.
+- **Encoding invariant tests** in `stare-core`: a converted SID is canonical at
+  `MAX_LEVEL`, and a converted SID lies within its own `sid_descendant_range` at
+  every level. These are the two tests whose absence hid the off-by-one.
+
+### Changed
+
+- Bits 6:5 are the
+  legitimate level-27 path chunk.
+- `stare-core`'s module doc now describes the real bit layout (level 0 is the
+  3-bit face field, not the hemisphere bit alone).
+- Removed the `justfile`'s `index-test` recipe, which referenced a `stare-index`
+  crate that no longer exists.
+
+### Known issues
+
+- `convex_interior` has no C++ counterpart wired up. `STARE::ConvexHull` is
+  boundary-inclusive (equivalent to `convex_boundary`); interior-only parity
+  needs `RangeConvex::intersect`'s `hrInterior` out-parameter directly.
+- Hull fixtures stop at level 10. Every call site in the C++ repository uses
+  level 16 or below, and level-27 hulls are likely intractable (boundary
+  recursion is 22 levels deep and `varlen=true` records every trixel it
+  decides on).
+- `traverse_never_recurses_past_max_level` takes ~230 s in debug and dominates
+  a full `cargo test`. Cause: `SidRangeSet::union` reallocates per partial merge
+  during boundary recursion, which is quadratic in boundary trixel count.
+
+### Notes on precision
+
+Conversion deliberately preserves the full level-27 geolocation path and varies
+only the embedded level in the low 5 bits, matching C++ `atLevel(level, true)`.
+A SID below `MAX_LEVEL` is therefore **not** canonical by design;
+`sid_normalize` is the explicit operation for clearing path bits below the
+declared level.
