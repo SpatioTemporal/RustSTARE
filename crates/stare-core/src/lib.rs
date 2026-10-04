@@ -115,6 +115,31 @@ pub fn sid_descendant_range(sid: Sid, target_level: Level) -> (Sid, Sid) {
     (lo, hi)
 }
 
+/// Converts a trixel *name* to the inclusive position span it occupies on the HTM curve.
+///
+/// `lo` zeroes and `hi` saturates every bit below the trixel's own path chunk, level tag
+/// included, so `hi` carries level bits 31 — not a legal level — and is self-identifying as
+/// a span end. Sibling spans are adjacent; descendant spans nest.
+pub fn sid_span(sid: Sid) -> (Sid, Sid) {
+    let level = sid_level(sid) as u32;
+    assert!(
+        level <= MAX_LEVEL as u32,
+        "sid_span called on a SID with level {level} > MAX_LEVEL"
+    );
+    let below: Sid = (1u64 << path_chunk_low_bit(level)) - 1;
+    let lo = sid_normalize(sid) & !below;
+    (lo, lo | below)
+}
+
+/// Names the canonical level-`level` trixel whose span contains curve position `pos`.
+pub fn sid_from_position(pos: u64, level: Level) -> Sid {
+    assert!(
+        level <= MAX_LEVEL,
+        "sid_from_position called with level {level} > MAX_LEVEL"
+    );
+    sid_normalize((pos & !LEVEL_MASK) | level as Sid)
+}
+
 /// A point on Earth in degrees. Lat: −90..=90, Lon: −180..=180.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LatLon {
@@ -154,8 +179,8 @@ pub fn sid_to_latlon(sid: Sid) -> Result<LatLon, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        from_latlon_to_sid, sid_children, sid_descendant_range, sid_level, sid_normalize,
-        sid_parent, sid_to_latlon, LatLon, Level, Sid, MAX_LEVEL,
+        from_latlon_to_sid, sid_children, sid_descendant_range, sid_from_position, sid_level,
+        sid_normalize, sid_parent, sid_span, sid_to_latlon, LatLon, Level, Sid, MAX_LEVEL,
     };
 
     fn assert_latlon_close(actual: LatLon, expected: LatLon, sid: Sid) {
@@ -680,5 +705,117 @@ mod tests {
                 lat, lon, level, original_sid, coords, roundtrip_sid
             );
         }
+    }
+
+    fn span_corpus() -> Vec<Sid> {
+        // A few points in different octants, at every level, so the span
+        // tests see every face and every chunk position.
+        let points = [
+            (0.0, 0.0),
+            (45.0, 100.0),
+            (-30.0, 200.0),
+            (80.0, 350.0),
+            (-85.0, 10.0),
+        ];
+        let mut out = Vec::new();
+        for (lat, lon) in points {
+            for level in 0..=MAX_LEVEL {
+                out.push(from_latlon_to_sid(lat, lon, level).unwrap());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn sid_span_zeroes_lower_level_bits_and_saturates_upper_level_bits() {
+        for sid in span_corpus() {
+            let (lo, hi) = sid_span(sid);
+            assert_eq!(sid_level(lo), 0, "lo of {sid:#x}");
+            assert_eq!(sid_level(hi), 31, "hi of {sid:#x}");
+            assert!(lo < hi);
+        }
+    }
+
+    #[test]
+    fn sid_span_at_max_level_covers_exactly_the_32_level_tag_values() {
+        for sid in span_corpus()
+            .into_iter()
+            .filter(|&s| sid_level(s) == MAX_LEVEL)
+        {
+            let (lo, hi) = sid_span(sid);
+            assert_eq!(hi - lo, 31);
+        }
+    }
+
+    #[test]
+    fn sid_span_of_four_children_tiles_parent_span_exactly() {
+        for sid in span_corpus()
+            .into_iter()
+            .filter(|&s| sid_level(s) < MAX_LEVEL)
+        {
+            let (plo, phi) = sid_span(sid);
+            let mut spans: Vec<(Sid, Sid)> =
+                sid_children(sid).iter().map(|&c| sid_span(c)).collect();
+            spans.sort_unstable();
+            assert_eq!(spans[0].0, plo, "first child starts where parent starts");
+            assert_eq!(spans[3].1, phi, "last child ends where parent ends");
+            for pair in spans.windows(2) {
+                assert_eq!(pair[0].1 + 1, pair[1].0, "siblings are adjacent");
+            }
+        }
+    }
+
+    #[test]
+    fn sid_span_contains_the_max_level_descendant_range() {
+        for sid in span_corpus() {
+            let (lo, hi) = sid_span(sid);
+            let (dlo, dhi) = sid_descendant_range(sid, MAX_LEVEL);
+            assert!(
+                lo <= dlo && dhi <= hi,
+                "{sid:#x}: span ({lo:#x},{hi:#x}) vs descendants ({dlo:#x},{dhi:#x})"
+            );
+        }
+    }
+
+    #[test]
+    fn sid_span_ignores_stale_deeper_path_bits() {
+        let fine = from_latlon_to_sid(12.0, 34.0, 20).unwrap();
+        let coarse = from_latlon_to_sid(12.0, 34.0, 6).unwrap();
+        // Same path as `fine` but tagged level 6: non-canonical, carries stale bits.
+        let stale = (fine & !0x1Fu64) | 6;
+        assert_ne!(stale, coarse);
+        assert_eq!(sid_span(stale), sid_span(coarse));
+    }
+
+    #[test]
+    fn sid_from_position_recovers_sid_from_any_position_in_its_span() {
+        for sid in span_corpus() {
+            let level = sid_level(sid);
+            let (lo, hi) = sid_span(sid);
+            assert_eq!(sid_from_position(lo, level), sid);
+            assert_eq!(sid_from_position(hi, level), sid);
+            assert_eq!(sid_from_position(lo + (hi - lo) / 2, level), sid);
+        }
+    }
+
+    #[test]
+    fn sid_from_position_at_a_finer_level_names_a_descendant() {
+        for sid in span_corpus()
+            .into_iter()
+            .filter(|&s| sid_level(s) < MAX_LEVEL)
+        {
+            let (lo, hi) = sid_span(sid);
+            let leaf = sid_from_position(hi, MAX_LEVEL);
+            assert_eq!(sid_level(leaf), MAX_LEVEL);
+            let (llo, lhi) = sid_span(leaf);
+            assert!(lo <= llo && lhi <= hi);
+            assert_eq!(lhi, hi, "position hi is in the last leaf of the span");
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn sid_span_rejects_level_above_max() {
+        sid_span(0x1F);
     }
 }
