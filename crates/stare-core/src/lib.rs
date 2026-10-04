@@ -720,7 +720,8 @@ mod tests {
         let mut out = Vec::new();
         for (lat, lon) in points {
             for level in 0..=MAX_LEVEL {
-                out.push(from_latlon_to_sid(lat, lon, level).unwrap());
+                // from_latlon_to_sid carries the full level-27 path under a coarser tag.
+                out.push(sid_normalize(from_latlon_to_sid(lat, lon, level).unwrap()));
             }
         }
         out
@@ -779,10 +780,8 @@ mod tests {
 
     #[test]
     fn sid_span_ignores_stale_deeper_path_bits() {
-        let fine = from_latlon_to_sid(12.0, 34.0, 20).unwrap();
-        let coarse = from_latlon_to_sid(12.0, 34.0, 6).unwrap();
-        // Same path as `fine` but tagged level 6: non-canonical, carries stale bits.
-        let stale = (fine & !0x1Fu64) | 6;
+        let stale = from_latlon_to_sid(12.0, 34.0, 6).unwrap();
+        let coarse = sid_normalize(stale);
         assert_ne!(stale, coarse);
         assert_eq!(sid_span(stale), sid_span(coarse));
     }
