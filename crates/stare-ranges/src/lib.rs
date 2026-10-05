@@ -662,6 +662,9 @@ mod tests {
             Ok(SidRangeSet::from_ranges(&[(1, 2), (4, 6)]))
         );
         assert_eq!(SidRangeSet::from_flat(&[]), Ok(SidRangeSet::empty()));
-        assert_eq!(SidRangeSet::from_flat(&[7, 7]), Ok(SidRangeSet::from_range(7, 7)));
+        assert_eq!(
+            SidRangeSet::from_flat(&[7, 7]),
+            Ok(SidRangeSet::from_range(7, 7))
+        );
     }
 }
