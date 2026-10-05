@@ -32,6 +32,7 @@ pub(crate) fn check_levels(sids: &[Sid]) -> PyResult<()> {
 #[pymodule]
 fn ruststare(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(convert::sid_span, m)?)?;
+    m.add_function(wrap_pyfunction!(convert::latlon_to_sid, m)?)?;
     m.add("MAX_LEVEL", MAX_LEVEL)?;
     Ok(())
 }

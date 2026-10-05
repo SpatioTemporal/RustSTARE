@@ -24,3 +24,32 @@ def test_sid_span_rejects_level_above_27():
 
 def test_sid_span_of_empty_input_is_shape_0_2():
     assert ruststare.sid_span(np.zeros(0, dtype=np.uint64)).shape == (0, 2)
+
+
+def test_latlon_to_sid_matches_level_and_is_deterministic():
+    lat = np.array([0.0, 45.0, -89.9], dtype=np.float64)
+    lon = np.array([0.0, 90.0, 179.0], dtype=np.float64)
+    a = ruststare.latlon_to_sid(lat, lon, 12)
+    b = ruststare.latlon_to_sid(lat, lon, 12)
+    assert a.dtype == np.uint64 and a.shape == (3,)
+    assert np.array_equal(a, b)
+    assert np.all((a & np.uint64(0x1F)) == 12)
+
+
+def test_latlon_to_sid_cell_contains_the_point_at_every_coarser_level():
+    lat = np.array([34.4, -12.0], dtype=np.float64)
+    lon = np.array([-119.7, 200.0], dtype=np.float64)
+    fine = ruststare.sid_span(ruststare.latlon_to_sid(lat, lon, 20))
+    coarse = ruststare.sid_span(ruststare.latlon_to_sid(lat, lon, 8))
+    assert np.all(coarse[:, 0] <= fine[:, 0]) and np.all(fine[:, 1] <= coarse[:, 1])
+
+
+def test_latlon_to_sid_rejects_bad_input():
+    with pytest.raises(ValueError):
+        ruststare.latlon_to_sid(np.array([0.0]), np.array([0.0, 1.0]), 5)
+    with pytest.raises(ValueError):
+        ruststare.latlon_to_sid(np.array([np.nan]), np.array([0.0]), 5)
+    with pytest.raises(ValueError):
+        ruststare.latlon_to_sid(np.array([90.5]), np.array([0.0]), 5)
+    with pytest.raises(ValueError):
+        ruststare.latlon_to_sid(np.array([0.0]), np.array([0.0]), 28)
