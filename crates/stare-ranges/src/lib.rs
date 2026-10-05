@@ -48,6 +48,7 @@ impl SidRangeSet {
         }
         Ok(Self(intervals))
     }
+
     /// Builds the coalesced position-span cover of SIDs at any mix of levels.
     ///
     /// Descendants fold into ancestors and complete sibling sets fold into their parent, so
@@ -70,7 +71,7 @@ impl SidRangeSet {
         Self(Vec::new())
     }
 
-    /// Builds a single canonical interval directly, without materializing every SID in between.
+    /// Builds a single interval from inclusive curve positions (span endpoints), not SID names.
     ///
     /// `lo` must be <= `hi`; violating this returns an empty set rather than panicking,
     /// since callers may compute `(lo, hi)` from level arithmetic where an off-by-one
@@ -82,8 +83,9 @@ impl SidRangeSet {
         Self(vec![(lo, hi)])
     }
 
-    /// Sorts and merges a list of (lo, hi) ranges in O(n log n), without expanding any range
-    /// into individual SIDs.
+    /// Sorts and merges inclusive `(lo, hi)` curve-position ranges (span endpoints, not SID names).
+    ///
+    /// Ranges with `lo > hi` are dropped.
     pub fn from_ranges(ranges: &[(Sid, Sid)]) -> Self {
         let mut sorted: Vec<(Sid, Sid)> = ranges
             .iter()
@@ -524,6 +526,15 @@ mod tests {
         let s = sid(10.0, 20.0, 8);
         let cover = SidRangeSet::from_sids(&[s]);
         assert!(!cover.contains_sid(sid_parent(s)));
+    }
+
+    #[test]
+    fn contains_sid_is_false_for_parent_when_only_first_child_is_covered() {
+        let parent = sid(10.0, 20.0, 8);
+        let first_child = stare_core::sid_children(parent)[0];
+        let cover = SidRangeSet::from_sids(&[first_child]);
+        assert!(!cover.contains_sid(parent));
+        assert!(cover.contains_sid(first_child));
     }
 
     #[test]

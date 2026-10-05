@@ -813,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "> MAX_LEVEL")]
     fn sid_span_rejects_level_above_max() {
         sid_span(0x1F);
     }

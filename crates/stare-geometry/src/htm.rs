@@ -3,7 +3,8 @@
 //! Mirrors the C++ reference `RangeConvex::testTrixel`/`testNode`/`testTriangle`:
 //! a trixel is `Full` if all 3 vertices satisfy every half-space constraint,
 //! `Reject` if provably disjoint from the polygon, and `Partial` otherwise.
-//! `Full` trixels stop recursion (expanded to the target level in one range);
+//! `Full` trixels stop recursion and emit their own position span (`sid_span`), so coarse
+//! trixels appear as single wide intervals;
 //! `Partial` trixels recurse until `target_level`, where they are only kept
 //! if boundary (not just interior) coverage was requested.
 
