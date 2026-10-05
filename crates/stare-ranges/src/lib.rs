@@ -141,6 +141,39 @@ impl SidRangeSet {
         }
         SidRangeSet(result)
     }
+
+    /// Reports whether any position lies in both sets, stopping at the first overlap.
+    pub fn intersects(a: &SidRangeSet, b: &SidRangeSet) -> bool {
+        let mut ai = 0;
+        let mut bi = 0;
+        while ai < a.0.len() && bi < b.0.len() {
+            let (alo, ahi) = a.0[ai];
+            let (blo, bhi) = b.0[bi];
+            if alo.max(blo) <= ahi.min(bhi) {
+                return true;
+            }
+            if ahi < bhi {
+                ai += 1;
+            } else {
+                bi += 1;
+            }
+        }
+        false
+    }
+
+    /// Reports whether the whole span of `sid` lies inside a single interval of the set.
+    ///
+    /// A coarser trixel that is only partially covered is *not* contained.
+    pub fn contains_sid(&self, sid: Sid) -> bool {
+        let (lo, hi) = sid_span(sid);
+        let idx = self.0.partition_point(|&(ilo, _)| ilo <= lo);
+        idx > 0 && self.0[idx - 1].1 >= hi
+    }
+
+    /// Element-wise `contains_sid`.
+    pub fn contains_sids(&self, sids: &[Sid]) -> Vec<bool> {
+        sids.iter().map(|&s| self.contains_sid(s)).collect()
+    }
 }
 
 #[cfg(test)]
@@ -366,5 +399,148 @@ mod tests {
         let a = SidRangeSet::from_range(1, 3);
         let b = SidRangeSet::from_range(1, 3);
         assert!(SidRangeSet::difference(&a, &b).is_empty());
+    }
+
+    // --- intersects (A) ---
+
+    #[test]
+    fn intersects_is_false_for_disjoint_sets() {
+        let a = SidRangeSet::from_range(1, 2);
+        let b = SidRangeSet::from_range(5, 6);
+        assert!(!SidRangeSet::intersects(&a, &b));
+    }
+
+    #[test]
+    fn intersects_is_false_for_merely_adjacent_sets() {
+        let a = SidRangeSet::from_range(1, 2);
+        let b = SidRangeSet::from_range(3, 4);
+        assert!(!SidRangeSet::intersects(&a, &b));
+    }
+
+    #[test]
+    fn intersects_is_true_when_one_position_is_shared() {
+        let a = SidRangeSet::from_range(1, 3);
+        let b = SidRangeSet::from_range(3, 9);
+        assert!(SidRangeSet::intersects(&a, &b));
+        assert!(SidRangeSet::intersects(&b, &a));
+    }
+
+    #[test]
+    fn intersects_is_false_when_either_set_is_empty() {
+        let a = SidRangeSet::from_range(1, 3);
+        assert!(!SidRangeSet::intersects(&a, &SidRangeSet::empty()));
+        assert!(!SidRangeSet::intersects(&SidRangeSet::empty(), &a));
+        assert!(!SidRangeSet::intersects(
+            &SidRangeSet::empty(),
+            &SidRangeSet::empty()
+        ));
+    }
+
+    #[test]
+    fn intersects_finds_overlap_deep_in_the_second_set() {
+        let a = SidRangeSet::from_range(100, 101);
+        let b = SidRangeSet::from_ranges(&[(1, 2), (10, 11), (50, 60), (101, 200)]);
+        assert!(SidRangeSet::intersects(&a, &b));
+    }
+
+    #[test]
+    fn intersects_matches_brute_force_over_small_position_universe() {
+        let mut rng = Lcg(0xa11ce);
+        for _ in 0..500 {
+            let gen = |rng: &mut Lcg| -> SidRangeSet {
+                let n = (rng.next() % 5) as usize;
+                let ranges: Vec<(u64, u64)> = (0..n)
+                    .map(|_| {
+                        let lo = rng.next() % 64;
+                        let hi = lo + rng.next() % 8;
+                        (lo, hi)
+                    })
+                    .collect();
+                SidRangeSet::from_ranges(&ranges)
+            };
+            let a = gen(&mut rng);
+            let b = gen(&mut rng);
+            let expected = (0..80u64).any(|x| position_covered(&a, x) && position_covered(&b, x));
+            assert_eq!(SidRangeSet::intersects(&a, &b), expected, "{a:?} vs {b:?}");
+            assert_eq!(
+                SidRangeSet::intersects(&a, &b),
+                !SidRangeSet::intersection(&a, &b).is_empty()
+            );
+        }
+    }
+
+    // --- contains_sid / contains_sids (B) ---
+
+    #[test]
+    fn contains_sid_is_true_for_an_input_sid_and_its_descendants() {
+        let s = sid(10.0, 20.0, 8);
+        let cover = SidRangeSet::from_sids(&[s]);
+        assert!(cover.contains_sid(s));
+        assert!(cover.contains_sid(sid(10.0, 20.0, 15)));
+        assert!(cover.contains_sid(sid(10.0, 20.0, MAX_LEVEL)));
+    }
+
+    #[test]
+    fn contains_sid_is_false_for_a_partially_covered_ancestor() {
+        let s = sid(10.0, 20.0, 8);
+        let cover = SidRangeSet::from_sids(&[s]);
+        assert!(!cover.contains_sid(sid_parent(s)));
+    }
+
+    #[test]
+    fn contains_sid_is_true_for_parent_of_a_complete_sibling_set() {
+        let parent = sid(10.0, 20.0, 8);
+        let cover = SidRangeSet::from_sids(&sid_children(parent));
+        assert!(cover.contains_sid(parent));
+    }
+
+    #[test]
+    fn contains_sid_is_false_for_a_sid_in_another_octant_and_for_empty_set() {
+        let cover = SidRangeSet::from_sids(&[sid(45.0, 10.0, 5)]);
+        assert!(!cover.contains_sid(sid(-45.0, 190.0, 5)));
+        assert!(!SidRangeSet::empty().contains_sid(sid(45.0, 10.0, 5)));
+    }
+
+    #[test]
+    fn contains_sid_agrees_with_set_difference_and_with_ancestry() {
+        let mut rng = Lcg(0xc0ffee);
+        for _ in 0..200 {
+            let n = 1 + (rng.next() % 6) as usize;
+            let inputs: Vec<Sid> = (0..n)
+                .map(|_| {
+                    let (lat, lon) = rng.latlon();
+                    sid(lat, lon, rng.level(0, 12))
+                })
+                .collect();
+            let cover = SidRangeSet::from_sids(&inputs);
+            for _ in 0..20 {
+                let (lat, lon) = rng.latlon();
+                let probe = sid(lat, lon, rng.level(0, MAX_LEVEL));
+                let by_difference =
+                    SidRangeSet::difference(&SidRangeSet::from_sids(&[probe]), &cover).is_empty();
+                assert_eq!(cover.contains_sid(probe), by_difference, "probe {probe:#x}");
+                if inputs.iter().any(|&s| is_ancestor_or_self(s, probe)) {
+                    assert!(
+                        cover.contains_sid(probe),
+                        "descendant probe {probe:#x} not contained"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn contains_sids_matches_elementwise_contains_sid() {
+        let cover = SidRangeSet::from_sids(&[sid(10.0, 20.0, 8), sid(-45.0, 190.0, 5)]);
+        let probes = [
+            sid(10.0, 20.0, 12),
+            sid(0.0, 0.0, 12),
+            sid(-45.0, 190.0, 5),
+            sid(-45.0, 190.0, 4),
+        ];
+        let expected: Vec<bool> = probes.iter().map(|&p| cover.contains_sid(p)).collect();
+        assert_eq!(cover.contains_sids(&probes), expected);
+        assert_eq!(expected, vec![true, false, true, false]);
+        assert!(cover.contains_sids(&[]).is_empty());
     }
 }
