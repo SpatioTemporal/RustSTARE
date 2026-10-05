@@ -563,6 +563,7 @@ dependencies = [
  "rayon",
  "serde",
  "stare-core",
+ "thiserror",
 ]
 
 [[package]]

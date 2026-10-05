@@ -8,3 +8,4 @@ stare-core = { path = "../stare-core" }
 anyhow = { workspace = true }
 serde = { workspace = true }
 rayon = { workspace = true }
+thiserror = { workspace = true }

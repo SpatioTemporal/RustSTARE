@@ -9,6 +9,25 @@ question has been the more useful one so far.
 
 ## Unreleased
 
+### Added
+
+#### Interval primitives for the manifest build and query paths
+
+`SidRangeSet` gains the four operations traced from the virtual-DGGS-zarr
+consumer back into RustSTARE, all pure position-space interval logic and
+property-tested against brute-force oracles:
+
+- `from_sids` now accepts SIDs at any mix of levels and returns their
+  coalesced span cover (pystare `to_compressed_range`).
+- `intersects(&a, &b) -> bool` — early-exit per-chunk predicate.
+- `contains_sid(sid)` / `contains_sids(&[sid])` — per-IFOV post-filter;
+  true only when the trixel's whole span lies in one interval.
+- `to_flat()` / `from_flat()` — `[lo, hi, lo, hi, …]` wire format, with
+  strict decoding (`FlatFormatError`).
+
+`stare-core` gains the single name→position boundary: `sid_span` and its
+inverse `sid_from_position`.
+
 ### Changed
 
 #### Covers are position spans, not level-tagged SIDs

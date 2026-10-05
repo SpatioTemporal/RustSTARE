@@ -1,5 +1,18 @@
 use stare_core::{sid_span, Sid};
 
+/// Why a flat `[lo0, hi0, lo1, hi1, …]` array is not a valid `SidRangeSet`.
+///
+/// Decoding is strict — a wire format should detect corruption, not repair it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FlatFormatError {
+    #[error("flat range set has odd length {0}")]
+    OddLength(usize),
+    #[error("interval {index} is inverted: ({lo:#x}, {hi:#x})")]
+    Inverted { index: usize, lo: u64, hi: u64 },
+    #[error("interval {index} does not start strictly after its predecessor's end + 1")]
+    NotCanonical { index: usize },
+}
+
 /// A sorted, non-overlapping list of inclusive `(lo, hi)` position-span intervals.
 ///
 /// Elements are curve *positions* (see `stare_core::sid_span`), never raw SIDs; convert
@@ -9,6 +22,32 @@ use stare_core::{sid_span, Sid};
 pub struct SidRangeSet(Vec<(Sid, Sid)>);
 
 impl SidRangeSet {
+    /// Serializes as `[lo0, hi0, lo1, hi1, …]`, the manifest wire format.
+    pub fn to_flat(&self) -> Vec<u64> {
+        self.0.iter().flat_map(|&(lo, hi)| [lo, hi]).collect()
+    }
+
+    /// Decodes `to_flat` output, rejecting anything that is not already sorted, disjoint,
+    /// and non-adjacent.
+    pub fn from_flat(flat: &[u64]) -> Result<Self, FlatFormatError> {
+        if !flat.len().is_multiple_of(2) {
+            return Err(FlatFormatError::OddLength(flat.len()));
+        }
+        let mut intervals: Vec<(Sid, Sid)> = Vec::with_capacity(flat.len() / 2);
+        for (index, pair) in flat.chunks_exact(2).enumerate() {
+            let (lo, hi) = (pair[0], pair[1]);
+            if lo > hi {
+                return Err(FlatFormatError::Inverted { index, lo, hi });
+            }
+            if let Some(&(_, prev_hi)) = intervals.last() {
+                if prev_hi == u64::MAX || lo <= prev_hi + 1 {
+                    return Err(FlatFormatError::NotCanonical { index });
+                }
+            }
+            intervals.push((lo, hi));
+        }
+        Ok(Self(intervals))
+    }
     /// Builds the coalesced position-span cover of SIDs at any mix of levels.
     ///
     /// Descendants fold into ancestors and complete sibling sets fold into their parent, so
@@ -542,5 +581,73 @@ mod tests {
         assert_eq!(cover.contains_sids(&probes), expected);
         assert_eq!(expected, vec![true, false, true, false]);
         assert!(cover.contains_sids(&[]).is_empty());
+    }
+
+    // --- flat serialization (D) ---
+
+    #[test]
+    fn to_flat_interleaves_lo_and_hi() {
+        let set = SidRangeSet::from_ranges(&[(1, 3), (10, 12)]);
+        assert_eq!(set.to_flat(), vec![1, 3, 10, 12]);
+        assert!(SidRangeSet::empty().to_flat().is_empty());
+    }
+
+    #[test]
+    fn from_flat_round_trips_covers() {
+        let mut rng = Lcg(0xf1a7);
+        for _ in 0..100 {
+            let n = (rng.next() % 8) as usize;
+            let inputs: Vec<Sid> = (0..n)
+                .map(|_| {
+                    let (lat, lon) = rng.latlon();
+                    sid(lat, lon, rng.level(0, 12))
+                })
+                .collect();
+            let cover = SidRangeSet::from_sids(&inputs);
+            assert_eq!(SidRangeSet::from_flat(&cover.to_flat()), Ok(cover));
+        }
+    }
+
+    #[test]
+    fn from_flat_rejects_odd_length() {
+        assert_eq!(SidRangeSet::from_flat(&[1, 2, 3]), Err(FlatFormatError::OddLength(3)));
+    }
+
+    #[test]
+    fn from_flat_rejects_inverted_pair() {
+        assert_eq!(
+            SidRangeSet::from_flat(&[1, 2, 9, 5]),
+            Err(FlatFormatError::Inverted {
+                index: 1,
+                lo: 9,
+                hi: 5,
+            })
+        );
+    }
+
+    #[test]
+    fn from_flat_rejects_overlapping_unsorted_and_adjacent_pairs() {
+        assert_eq!(
+            SidRangeSet::from_flat(&[1, 5, 4, 8]),
+            Err(FlatFormatError::NotCanonical { index: 1 })
+        );
+        assert_eq!(
+            SidRangeSet::from_flat(&[10, 12, 1, 2]),
+            Err(FlatFormatError::NotCanonical { index: 1 })
+        );
+        assert_eq!(
+            SidRangeSet::from_flat(&[1, 2, 3, 4]),
+            Err(FlatFormatError::NotCanonical { index: 1 })
+        );
+    }
+
+    #[test]
+    fn from_flat_accepts_canonical_input_and_empty_input() {
+        assert_eq!(
+            SidRangeSet::from_flat(&[1, 2, 4, 6]),
+            Ok(SidRangeSet::from_ranges(&[(1, 2), (4, 6)]))
+        );
+        assert_eq!(SidRangeSet::from_flat(&[]), Ok(SidRangeSet::empty()));
+        assert_eq!(SidRangeSet::from_flat(&[7, 7]), Ok(SidRangeSet::from_range(7, 7)));
     }
 }
