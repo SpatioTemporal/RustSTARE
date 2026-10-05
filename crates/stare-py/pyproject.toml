@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.15,<2"]
+build-backend = "maturin"
+
+[project]
+name = "ruststare"
+version = "0.1.0"
+description = "numpy bindings for RustSTARE: lat/lon to SID, SID spans, convex covers, interval oracle"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26"]
+
+[tool.maturin]
+features = ["pyo3/extension-module"]

@@ -1,0 +1,17 @@
+[package]
+name = "stare-py"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ruststare"
+crate-type = ["cdylib"]
+
+[dependencies]
+stare-core = { path = "../stare-core" }
+stare-ranges = { path = "../stare-ranges" }
+stare-geometry = { path = "../stare-geometry" }
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"] }
+numpy = "0.29"
+rayon = { workspace = true }

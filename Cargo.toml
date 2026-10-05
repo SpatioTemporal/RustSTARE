@@ -4,6 +4,7 @@ members = [
   "crates/stare-geometry",
   "crates/stare-ranges",
   "crates/stare-bench",
+  "crates/stare-py",
 ]
 resolver = "2"
 
