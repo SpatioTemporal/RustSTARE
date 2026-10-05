@@ -11,7 +11,7 @@ use crate::convex::ConvexConstraints;
 use crate::geometry::{
     great_circle_segments_intersect, point_in_spherical_triangle, root_trixels, Vec3,
 };
-use stare_core::{sid_children, sid_descendant_range, sid_level, Level, Sid};
+use stare_core::{sid_children, sid_level, sid_span, Level, Sid};
 use stare_ranges::SidRangeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,15 +101,15 @@ fn collect_node_ranges(
     match mark {
         Mark::Reject => {}
         Mark::Full => {
-            // FULL always stops recursion (regardless of level) and expands to
-            // the full descendant span at target_level.
-            out.push(sid_descendant_range(sid, target_level.max(level)));
+            // FULL always stops recursion (regardless of level); the trixel's own span
+            // already covers every descendant, so no expansion to target_level is needed.
+            out.push(sid_span(sid));
         }
         Mark::Partial => {
             if level >= target_level {
                 // Leaf level reached while still partial: include iff boundary requested.
                 if include_partial {
-                    out.push((sid, sid));
+                    out.push(sid_span(sid));
                 }
             } else {
                 // NOTE: do not "collect and return early" here even though PARTIAL
@@ -347,7 +347,7 @@ mod tests {
             true,
             &mut boundary,
         );
-        assert_eq!(boundary, vec![(sid, sid)]);
+        assert_eq!(boundary, vec![sid_span(sid)]);
 
         let mut interior = Vec::new();
         collect_node_ranges(
@@ -360,6 +360,32 @@ mod tests {
             &mut interior,
         );
         assert!(interior.is_empty());
+    }
+
+    #[test]
+    fn traverse_emits_position_spans_not_level_tagged_sids() {
+        let polygon = vec![
+            Vec3::from_latlon(stare_core::LatLon::new(-20.0, -20.0)),
+            Vec3::from_latlon(stare_core::LatLon::new(-20.0, 20.0)),
+            Vec3::from_latlon(stare_core::LatLon::new(20.0, 0.0)),
+        ];
+        let constraints = triangle_constraints(&polygon);
+        for include_partial in [false, true] {
+            let cover = traverse(&polygon, &constraints, 5, include_partial);
+            assert!(!cover.is_empty());
+            for &(lo, hi) in cover.intervals() {
+                assert_eq!(
+                    stare_core::sid_level(lo),
+                    0,
+                    "lo {lo:#x} is not a span start"
+                );
+                assert_eq!(
+                    stare_core::sid_level(hi),
+                    31,
+                    "hi {hi:#x} is not a span end"
+                );
+            }
+        }
     }
 
     #[test]

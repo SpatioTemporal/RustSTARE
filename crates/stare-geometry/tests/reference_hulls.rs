@@ -9,7 +9,7 @@
 //! descendants. That representation is independent of the level a trixel was
 //! emitted at.
 
-use stare_core::{LatLon, Sid};
+use stare_core::LatLon;
 use stare_geometry::{convex_boundary, ConvexPolygon};
 
 const FIXTURE: &str = include_str!("../../../fixtures/convex_hulls.tsv");
@@ -60,13 +60,13 @@ fn parse() -> (Vec<(String, Vec<LatLon>)>, Vec<Case>) {
     (polygons, cases)
 }
 
-/// Inclusive path-space span of `sid`'s descendants, using the level `sid` carries.
-fn canonical(sid: Sid) -> (u64, u64) {
-    let level = (sid & 0x1F) as u32;
-    let path = sid >> 5;
-    let bits = if level >= 27 { 0 } else { 54 - 2 * level };
-    let mask = if bits == 0 { 0 } else { (1u64 << bits) - 1 };
-    (path & !mask, path | mask)
+/// The fixture stores C++ output in path space: the SID with its 5 level bits dropped,
+/// zero-filled for `lo` and one-filled for `hi`. Restoring the 5 bits (zeros for a
+/// start, ones for an end) yields exactly a `stare_core::sid_span` position span, so
+/// the two sides compare directly. This is a wire-format shift on fixture data, not
+/// SID bit manipulation.
+fn fixture_to_position_span(lo: u64, hi: u64) -> (u64, u64) {
+    (lo << 5, (hi << 5) | 0x1F)
 }
 
 fn coalesce(mut intervals: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
@@ -128,14 +128,13 @@ fn convex_boundary_matches_cpp_convex_hull_cover() {
         let polygon = ConvexPolygon::new(vertices).unwrap();
         let actual = convex_boundary(&polygon, case.level).unwrap();
 
-        let actual_canonical = coalesce(
-            actual
-                .intervals()
+        let actual_canonical = actual.intervals().to_vec();
+        let expected = coalesce(
+            case.intervals
                 .iter()
-                .map(|&(lo, hi)| (canonical(lo).0, canonical(hi).1))
+                .map(|&(lo, hi)| fixture_to_position_span(lo, hi))
                 .collect(),
         );
-        let expected = coalesce(case.intervals.clone());
 
         match divergence_reason(&case.name, case.level) {
             Some(reason) => assert_ne!(

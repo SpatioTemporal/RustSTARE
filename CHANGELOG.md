@@ -11,6 +11,27 @@ question has been the more useful one so far.
 
 ### Changed
 
+#### Covers are position spans, not level-tagged SIDs
+
+`SidRangeSet` intervals produced by the HTM traversal were single-level SIDs
+`(base | L, base | mask | L)`, with the target level `L` in the low 5 bits of
+both ends. That ordering is only meaningful at constant resolution: a
+level-27 point inside the *last* leaf of such an interval compares greater
+than `hi` (its tag 27 exceeds `L`), so any mixed-level containment test would
+have silently dropped data at the top edge of every interval.
+
+Traversal now emits `stare_core::sid_span` for each accepted trixel — lower
+bound zeroed and upper bound saturated below the trixel's own path chunk,
+level tag included (`hi` carries level bits 31, matching the C++ terminator
+convention). A FULL trixel no longer expands to `target_level`; its own span
+already covers every descendant, and coalescing is exact.
+
+Why no test caught it: every operation so far compared covers at one
+resolution. The semantic property tests reconciled levels by expanding both
+sides to level 27 before comparing, which hid the encoding mismatch rather
+than exercising it. The mixed-level primitives (`contains_sid`, multi-level
+`from_sids`) are the first consumers that cannot work on the old encoding.
+
 #### Quadratic range accumulation in HTM traversal
 
 `traverse_node` merged each child's result into an accumulator with

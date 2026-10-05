@@ -75,9 +75,10 @@ pub(crate) fn build_constraints(polygon: &ConvexPolygon) -> Result<ConvexConstra
     Ok(ConvexConstraints { half_spaces })
 }
 
-/// Returns trixels fully contained within the polygon.
+/// Returns the position spans of trixels fully contained within the polygon.
 ///
-/// No trixel at any level within the interval intersects the polygon boundary.
+/// Intervals are `stare_core::sid_span` spans, never raw SIDs; coalescing is exact, so a
+/// full sibling set appears as its parent's span.
 ///
 /// Errors if the polygon has < 3 vertices, spans > 180°, or `target_level` > `MAX_LEVEL`.
 pub fn convex_interior(
@@ -87,9 +88,10 @@ pub fn convex_interior(
     coverage(polygon, target_level, false)
 }
 
-/// Returns all trixels intersecting or contained within the polygon.
+/// Returns the position spans of all trixels intersecting or contained within the polygon.
 ///
-/// Guarantees that the union of returned trixels covers the full polygon area.
+/// Guarantees that the union of returned spans covers the full polygon area. Intervals are
+/// `stare_core::sid_span` spans, never raw SIDs.
 ///
 /// Errors if the polygon has < 3 vertices, spans > 180°, or `target_level` > `MAX_LEVEL`.
 pub fn convex_boundary(

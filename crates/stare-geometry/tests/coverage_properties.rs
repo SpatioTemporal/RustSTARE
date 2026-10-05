@@ -9,9 +9,7 @@
 //! from `stare-geometry`, so a bug in the library's own constraint construction
 //! cannot make these tests vacuously pass.
 
-use stare_core::{
-    from_latlon_to_sid, sid_descendant_range, sid_to_latlon, LatLon, Level, MAX_LEVEL,
-};
+use stare_core::{from_latlon_to_sid, sid_from_position, sid_to_latlon, LatLon, Level, MAX_LEVEL};
 use stare_geometry::{convex_boundary, convex_interior, ConvexPolygon, Vec3};
 
 const PI: f64 = std::f64::consts::PI;
@@ -142,28 +140,11 @@ fn trixel_margin_bound(level: Level) -> f64 {
         .sin()
 }
 
-/// Expands a cover's intervals to `MAX_LEVEL` so they can be compared against
-/// full-resolution SIDs.
-///
-/// A cover at level L holds level-L trixel SIDs, and `sid_descendant_range` is a
-/// singleton at a SID's own level, so cover endpoints are not directly
-/// comparable to what `from_latlon_to_sid` returns — those always carry the full
-/// level-27 path. The two have to be reconciled at a common resolution.
-fn expand_to_max_level(cover: &stare_ranges::SidRangeSet) -> Vec<(u64, u64)> {
+/// Cover intervals are position spans, so a full-resolution SID — whose level tag 27
+/// lies between a span start's 0 and a span end's 31 — is covered iff it sits inside one.
+fn covers(cover: &stare_ranges::SidRangeSet, sid: u64) -> bool {
     cover
         .intervals()
-        .iter()
-        .map(|&(lo, hi)| {
-            (
-                sid_descendant_range(lo, MAX_LEVEL).0,
-                sid_descendant_range(hi, MAX_LEVEL).1,
-            )
-        })
-        .collect()
-}
-
-fn covers(cover: &stare_ranges::SidRangeSet, sid: u64) -> bool {
-    expand_to_max_level(cover)
         .iter()
         .any(|&(lo, hi)| lo <= sid && sid <= hi)
 }
@@ -171,10 +152,10 @@ fn covers(cover: &stare_ranges::SidRangeSet, sid: u64) -> bool {
 /// Representative full-resolution SIDs drawn from inside each covered interval.
 fn sample_covered_sids(cover: &stare_ranges::SidRangeSet) -> Vec<u64> {
     let mut out = Vec::new();
-    for (lo, hi) in expand_to_max_level(cover) {
-        out.push(lo);
-        out.push(hi);
-        out.push(lo + (hi - lo) / 2);
+    for &(lo, hi) in cover.intervals() {
+        out.push(sid_from_position(lo, MAX_LEVEL));
+        out.push(sid_from_position(hi, MAX_LEVEL));
+        out.push(sid_from_position(lo + (hi - lo) / 2, MAX_LEVEL));
     }
     out
 }
