@@ -73,3 +73,40 @@ def test_convex_cover_contains_every_interior_point():
 def test_convex_cover_rejects_degenerate_polygon():
     with pytest.raises(ValueError):
         ruststare.convex_cover(np.array([0.0, 1.0]), np.array([0.0, 1.0]), 5)
+
+
+def _sid(lat, lon, level):
+    return ruststare.latlon_to_sid(np.array([lat]), np.array([lon]), level)[0]
+
+
+def test_cover_from_sids_folds_descendant_into_ancestor():
+    parent = _sid(10.0, 10.0, 6)
+    child = _sid(10.0, 10.0, 12)
+    cover = ruststare.cover_from_sids(np.array([child, parent], dtype=np.uint64))
+    assert np.array_equal(cover, ruststare.sid_span(np.array([parent], dtype=np.uint64)))
+
+
+def test_coalesce_merges_adjacent_and_overlapping_raw_spans():
+    spans = np.array([[10, 20], [21, 30], [25, 40], [50, 60]], dtype=np.uint64)
+    expected = np.array([[10, 40], [50, 60]], dtype=np.uint64)
+    assert np.array_equal(ruststare.coalesce(spans), expected)
+
+
+def test_intersects_is_true_only_on_overlap():
+    a = np.array([[10, 20], [40, 50]], dtype=np.uint64)
+    assert ruststare.intersects(a, np.array([[20, 25]], dtype=np.uint64))
+    assert not ruststare.intersects(a, np.array([[21, 39]], dtype=np.uint64))
+    assert not ruststare.intersects(a, np.zeros((0, 2), dtype=np.uint64))
+
+
+def test_contains_sids_requires_whole_span_inside_one_interval():
+    parent = _sid(10.0, 10.0, 6)
+    child = _sid(10.0, 10.0, 12)
+    cover = ruststare.sid_span(np.array([child], dtype=np.uint64))
+    got = ruststare.contains_sids(cover, np.array([child, parent], dtype=np.uint64))
+    assert got.tolist() == [True, False]
+
+
+def test_contains_sids_rejects_non_canonical_cover():
+    with pytest.raises(ValueError):
+        ruststare.contains_sids(np.array([[20, 10]], dtype=np.uint64), np.array([0], dtype=np.uint64))
