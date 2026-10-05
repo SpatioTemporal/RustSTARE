@@ -1,35 +1,21 @@
-use stare_core::Sid;
+use stare_core::{sid_span, Sid};
 
-/// A sorted, non-overlapping list of (lo, hi) inclusive SID intervals.
+/// A sorted, non-overlapping list of inclusive `(lo, hi)` position-span intervals.
 ///
-/// Analogous to HtmRange in the C++ reference; the canonical type for spatial set operations.
+/// Elements are curve *positions* (see `stare_core::sid_span`), never raw SIDs; convert
+/// at the boundary with `from_sids`, not inside the algebra. Analogous to `HtmRange` in
+/// the C++ reference; the canonical type for spatial set operations.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SidRangeSet(Vec<(Sid, Sid)>);
 
 impl SidRangeSet {
-    /// Collapses a flat slice of SIDs into sorted, non-overlapping intervals.
+    /// Builds the coalesced position-span cover of SIDs at any mix of levels.
     ///
-    /// Adjacent SIDs (differing by 1) are merged into a single interval.
+    /// Descendants fold into ancestors and complete sibling sets fold into their parent, so
+    /// the result is the coarsest exact description of the covered area.
     pub fn from_sids(sids: &[Sid]) -> Self {
-        if sids.is_empty() {
-            return Self(Vec::new());
-        }
-        let mut sorted = sids.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        let mut intervals: Vec<(Sid, Sid)> = Vec::new();
-        let mut lo = sorted[0];
-        let mut hi = sorted[0];
-        for &sid in &sorted[1..] {
-            if sid == hi + 1 {
-                hi = sid;
-            } else {
-                intervals.push((lo, hi));
-                lo = sid;
-                hi = sid;
-            }
-        }
-        intervals.push((lo, hi));
-        Self(intervals)
+        let spans: Vec<(Sid, Sid)> = sids.iter().map(|&s| sid_span(s)).collect();
+        Self::from_ranges(&spans)
     }
 
     pub fn intervals(&self) -> &[(Sid, Sid)] {
@@ -160,16 +146,55 @@ impl SidRangeSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stare_core::{
+        from_latlon_to_sid, sid_children, sid_level, sid_normalize, sid_parent, MAX_LEVEL,
+    };
 
-    #[test]
-    fn from_sids_empty_produces_empty() {
-        assert!(SidRangeSet::from_sids(&[]).is_empty());
+    fn sid(lat: f64, lon: f64, level: u8) -> Sid {
+        from_latlon_to_sid(lat, lon, level).unwrap()
     }
+
+    /// Deterministic generator so property tests are reproducible without a dev-dependency.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0 >> 33
+        }
+        fn latlon(&mut self) -> (f64, f64) {
+            let lat = (self.next() % 180_000) as f64 / 1000.0 - 90.0;
+            let lon = (self.next() % 360_000) as f64 / 1000.0;
+            (lat, lon)
+        }
+        fn level(&mut self, lo: u8, hi: u8) -> u8 {
+            lo + (self.next() % (hi - lo + 1) as u64) as u8
+        }
+    }
+
+    /// Ancestry by walking up the tree — independent of any span arithmetic.
+    fn is_ancestor_or_self(ancestor: Sid, descendant: Sid) -> bool {
+        let mut cur = sid_normalize(descendant);
+        while sid_level(cur) > sid_level(ancestor) {
+            cur = sid_parent(cur);
+        }
+        cur == sid_normalize(ancestor)
+    }
+
+    fn position_covered(set: &SidRangeSet, pos: u64) -> bool {
+        set.intervals()
+            .iter()
+            .any(|&(lo, hi)| lo <= pos && pos <= hi)
+    }
+
+    // --- construction from raw positions ---
 
     #[test]
     fn empty_produces_no_intervals() {
         assert!(SidRangeSet::empty().is_empty());
-        assert_eq!(SidRangeSet::empty().intervals(), &[]);
+        assert!(SidRangeSet::empty().intervals().is_empty());
     }
 
     #[test]
@@ -179,7 +204,7 @@ mod tests {
 
     #[test]
     fn from_range_single_point_produces_singleton_interval() {
-        assert_eq!(SidRangeSet::from_range(5, 5).intervals(), &[(5, 5)]);
+        assert_eq!(SidRangeSet::from_range(7, 7).intervals(), &[(7, 7)]);
     }
 
     #[test]
@@ -189,8 +214,8 @@ mod tests {
 
     #[test]
     fn from_ranges_merges_overlapping_and_adjacent_pairs() {
-        let set = SidRangeSet::from_ranges(&[(10, 20), (21, 25), (1, 5)]);
-        assert_eq!(set.intervals(), &[(1, 5), (10, 25)]);
+        let set = SidRangeSet::from_ranges(&[(1, 3), (4, 6), (10, 12), (11, 15)]);
+        assert_eq!(set.intervals(), &[(1, 6), (10, 15)]);
     }
 
     #[test]
@@ -198,74 +223,131 @@ mod tests {
         assert!(SidRangeSet::from_ranges(&[]).is_empty());
     }
 
+    // --- from_sids: multi-level cover (C) ---
+
     #[test]
-    fn from_sids_single_produces_one_interval() {
-        assert_eq!(SidRangeSet::from_sids(&[42]).intervals(), &[(42, 42)]);
+    fn from_sids_empty_produces_empty() {
+        assert!(SidRangeSet::from_sids(&[]).is_empty());
     }
 
     #[test]
-    fn from_sids_adjacent_sids_merge_into_one_interval() {
+    fn from_sids_single_sid_is_its_span() {
+        let s = sid(10.0, 20.0, 8);
+        assert_eq!(SidRangeSet::from_sids(&[s]).intervals(), &[sid_span(s)]);
+    }
+
+    #[test]
+    fn from_sids_four_siblings_coalesce_to_their_parent() {
+        let parent = sid(10.0, 20.0, 8);
+        let children = sid_children(parent);
         assert_eq!(
-            SidRangeSet::from_sids(&[10, 11, 12]).intervals(),
-            &[(10, 12)]
+            SidRangeSet::from_sids(&children),
+            SidRangeSet::from_sids(&[parent])
         );
     }
 
     #[test]
-    fn from_sids_non_adjacent_produce_separate_intervals() {
+    fn from_sids_descendant_folds_into_ancestor() {
+        let coarse = sid(10.0, 20.0, 6);
+        let fine = sid(10.0, 20.0, 14);
+        assert!(is_ancestor_or_self(coarse, fine));
         assert_eq!(
-            SidRangeSet::from_sids(&[1, 2, 5, 6, 7]).intervals(),
-            &[(1, 2), (5, 7)]
+            SidRangeSet::from_sids(&[fine, coarse]),
+            SidRangeSet::from_sids(&[coarse])
         );
     }
 
     #[test]
-    fn from_sids_unsorted_input_is_handled() {
-        assert_eq!(
-            SidRangeSet::from_sids(&[5, 1, 3, 2]).intervals(),
-            &[(1, 3), (5, 5)]
-        );
+    fn from_sids_three_siblings_stay_three_intervals_or_fewer_but_not_the_parent() {
+        let parent = sid(10.0, 20.0, 8);
+        let children = sid_children(parent);
+        let set = SidRangeSet::from_sids(&children[..3]);
+        assert_ne!(set, SidRangeSet::from_sids(&[parent]));
+        let (plo, phi) = sid_span(parent);
+        assert!(!(position_covered(&set, plo) && position_covered(&set, phi)));
     }
+
+    #[test]
+    fn from_sids_in_different_octants_are_separate_intervals() {
+        let a = sid(45.0, 10.0, 5);
+        let b = sid(-45.0, 190.0, 5);
+        assert_eq!(SidRangeSet::from_sids(&[b, a]).intervals().len(), 2);
+    }
+
+    #[test]
+    fn from_sids_covers_a_leaf_iff_some_input_is_its_ancestor_or_self() {
+        let mut rng = Lcg(0x5eed);
+        for _ in 0..200 {
+            let n = 1 + (rng.next() % 6) as usize;
+            let inputs: Vec<Sid> = (0..n)
+                .map(|_| {
+                    let (lat, lon) = rng.latlon();
+                    sid(lat, lon, rng.level(0, 12))
+                })
+                .collect();
+            let cover = SidRangeSet::from_sids(&inputs);
+            // Probe: leaves under each input (must be covered) and random leaves.
+            for &s in &inputs {
+                let (lat, lon) = stare_core::sid_to_latlon(s)
+                    .map(|ll| (ll.lat_degrees, ll.lon_degrees))
+                    .unwrap();
+                let leaf = sid(lat, lon, MAX_LEVEL);
+                assert!(is_ancestor_or_self(s, leaf));
+                assert!(
+                    position_covered(&cover, leaf),
+                    "leaf under input {s:#x} not covered"
+                );
+            }
+            for _ in 0..20 {
+                let (lat, lon) = rng.latlon();
+                let leaf = sid(lat, lon, MAX_LEVEL);
+                let expected = inputs.iter().any(|&s| is_ancestor_or_self(s, leaf));
+                assert_eq!(position_covered(&cover, leaf), expected, "leaf {leaf:#x}");
+            }
+        }
+    }
+
+    // --- set algebra on raw positions ---
 
     #[test]
     fn union_disjoint_ranges_concatenates_them() {
-        let a = SidRangeSet::from_sids(&[1, 2]);
-        let b = SidRangeSet::from_sids(&[5, 6]);
+        let a = SidRangeSet::from_range(1, 2);
+        let b = SidRangeSet::from_range(5, 6);
         assert_eq!(SidRangeSet::union(&a, &b).intervals(), &[(1, 2), (5, 6)]);
     }
 
     #[test]
     fn union_overlapping_ranges_merges_them() {
-        let a = SidRangeSet::from_sids(&[1, 2, 3]);
-        let b = SidRangeSet::from_sids(&[2, 3, 4]);
+        let a = SidRangeSet::from_range(1, 3);
+        let b = SidRangeSet::from_range(2, 4);
         assert_eq!(SidRangeSet::union(&a, &b).intervals(), &[(1, 4)]);
     }
 
     #[test]
     fn union_adjacent_intervals_merge() {
-        let a = SidRangeSet::from_sids(&[1, 2]);
-        let b = SidRangeSet::from_sids(&[3, 4]);
+        let a = SidRangeSet::from_range(1, 2);
+        let b = SidRangeSet::from_range(3, 4);
         assert_eq!(SidRangeSet::union(&a, &b).intervals(), &[(1, 4)]);
     }
 
     #[test]
     fn intersection_overlapping_ranges() {
-        let a = SidRangeSet::from_sids(&[1, 2, 3, 4]);
-        let b = SidRangeSet::from_sids(&[3, 4, 5]);
+        let a = SidRangeSet::from_range(1, 4);
+        let b = SidRangeSet::from_range(3, 5);
         assert_eq!(SidRangeSet::intersection(&a, &b).intervals(), &[(3, 4)]);
     }
 
     #[test]
     fn intersection_disjoint_ranges_is_empty() {
-        let a = SidRangeSet::from_sids(&[1, 2]);
-        let b = SidRangeSet::from_sids(&[5, 6]);
+        let a = SidRangeSet::from_range(1, 2);
+        let b = SidRangeSet::from_range(5, 6);
         assert!(SidRangeSet::intersection(&a, &b).is_empty());
     }
 
     #[test]
     fn difference_removes_overlap() {
-        let a = SidRangeSet::from_sids(&[1, 2, 3, 4, 5]);
-        let b = SidRangeSet::from_sids(&[3, 4]);
+        let a = SidRangeSet::from_range(1, 5);
+        let b = SidRangeSet::from_range(3, 4);
         assert_eq!(
             SidRangeSet::difference(&a, &b).intervals(),
             &[(1, 2), (5, 5)]
@@ -274,15 +356,15 @@ mod tests {
 
     #[test]
     fn difference_no_overlap_returns_a_unchanged() {
-        let a = SidRangeSet::from_sids(&[1, 2, 3]);
-        let b = SidRangeSet::from_sids(&[10, 11]);
-        assert_eq!(SidRangeSet::difference(&a, &b).intervals(), &[(1, 3)]);
+        let a = SidRangeSet::from_range(1, 3);
+        let b = SidRangeSet::from_range(10, 11);
+        assert_eq!(SidRangeSet::difference(&a, &b), a);
     }
 
     #[test]
     fn difference_full_overlap_returns_empty() {
-        let a = SidRangeSet::from_sids(&[1, 2, 3]);
-        let b = SidRangeSet::from_sids(&[1, 2, 3]);
+        let a = SidRangeSet::from_range(1, 3);
+        let b = SidRangeSet::from_range(1, 3);
         assert!(SidRangeSet::difference(&a, &b).is_empty());
     }
 }
