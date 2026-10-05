@@ -621,7 +621,10 @@ mod tests {
 
     #[test]
     fn from_flat_rejects_odd_length() {
-        assert_eq!(SidRangeSet::from_flat(&[1, 2, 3]), Err(FlatFormatError::OddLength(3)));
+        assert_eq!(
+            SidRangeSet::from_flat(&[1, 2, 3]),
+            Err(FlatFormatError::OddLength(3))
+        );
     }
 
     #[test]
