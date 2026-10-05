@@ -53,3 +53,23 @@ def test_latlon_to_sid_rejects_bad_input():
         ruststare.latlon_to_sid(np.array([90.5]), np.array([0.0]), 5)
     with pytest.raises(ValueError):
         ruststare.latlon_to_sid(np.array([0.0]), np.array([0.0]), 28)
+
+
+def test_convex_cover_contains_every_interior_point():
+    lat = np.array([30.0, 30.0, 40.0, 40.0])
+    lon = np.array([-120.0, -110.0, -110.0, -120.0])
+    cover = ruststare.convex_cover(lat, lon, 8)
+    assert cover.dtype == np.uint64 and cover.ndim == 2 and cover.shape[1] == 2
+    assert np.all(cover[1:, 0] > cover[:-1, 1] + np.uint64(1))  # canonical
+    rng = np.random.default_rng(0)
+    # Edges are great circles: the south edge bows poleward to ~30.1 deg, so sample above it.
+    plat = rng.uniform(30.2, 40.0, 5000)
+    plon = rng.uniform(-120.0, -110.0, 5000)
+    pts = ruststare.sid_span(ruststare.latlon_to_sid(plat, plon, 20))
+    idx = np.searchsorted(cover[:, 0], pts[:, 0], side="right") - 1
+    assert np.all(idx >= 0) and np.all(cover[idx, 1] >= pts[:, 1])
+
+
+def test_convex_cover_rejects_degenerate_polygon():
+    with pytest.raises(ValueError):
+        ruststare.convex_cover(np.array([0.0, 1.0]), np.array([0.0, 1.0]), 5)

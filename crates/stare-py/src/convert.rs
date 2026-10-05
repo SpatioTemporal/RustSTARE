@@ -4,7 +4,8 @@ use numpy::{PyArray1, PyArray2, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
-use stare_core::{from_latlon_to_sid, sid_span as core_sid_span, Level, Sid, MAX_LEVEL};
+use stare_core::{from_latlon_to_sid, sid_span as core_sid_span, LatLon, Level, Sid, MAX_LEVEL};
+use stare_geometry::{convex_boundary, ConvexPolygon};
 
 use crate::{check_levels, flat_to_pairs};
 
@@ -66,4 +67,31 @@ pub fn latlon_to_sid<'py>(
     });
     let sids = sids.map_err(PyValueError::new_err)?;
     Ok(PyArray1::from_vec(py, sids))
+}
+
+/// Coalesced spans of every trixel at or above `level` touching the convex polygon.
+#[pyfunction]
+pub fn convex_cover<'py>(
+    py: Python<'py>,
+    lat: PyReadonlyArray1<'py, f64>,
+    lon: PyReadonlyArray1<'py, f64>,
+    level: u8,
+) -> PyResult<Bound<'py, PyArray2<u64>>> {
+    let (lat, lon) = (lat.as_slice()?, lon.as_slice()?);
+    if lat.len() != lon.len() {
+        return Err(PyValueError::new_err("lat and lon lengths differ"));
+    }
+    if level > MAX_LEVEL {
+        return Err(PyValueError::new_err(format!(
+            "level {level} > MAX_LEVEL {MAX_LEVEL}"
+        )));
+    }
+    let vertices = lat
+        .iter()
+        .zip(lon)
+        .map(|(&a, &o)| LatLon::new(a, o))
+        .collect();
+    let polygon = ConvexPolygon::new(vertices).map_err(PyValueError::new_err)?;
+    let set = convex_boundary(&polygon, level as Level).map_err(PyValueError::new_err)?;
+    flat_to_pairs(py, set.to_flat())
 }
