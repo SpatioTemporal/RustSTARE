@@ -48,6 +48,16 @@ cargo --version
 cargo test --workspace
 ```
 
+## Python bindings
+
+`crates/stare-py` builds the `ruststare` module (numpy in/out). From a venv:
+
+```bash
+pip install maturin
+maturin develop --release -m crates/stare-py/Cargo.toml
+pytest crates/stare-py/tests
+```
+
 ## Working conventions
 
 - Keep changes scoped to the owning crate.

@@ -28,6 +28,15 @@ property-tested against brute-force oracles:
 `stare-core` gains the single name→position boundary: `sid_span` and its
 inverse `sid_from_position`.
 
+#### `stare-py`: numpy bindings (`ruststare`)
+
+A `cdylib` crate wrapping public functions for the virtualizarr-dggs
+consumer: `latlon_to_sid` (rayon over arrays), `sid_span`, `convex_cover`,
+and the interval oracle `cover_from_sids` / `coalesce` / `intersects` /
+`contains_sids`, all `(n, 2) uint64` in and out. No new STARE capability;
+levels are validated before any core assertion can fire across the FFI.
+Build with `maturin develop -m crates/stare-py/Cargo.toml` inside a venv.
+
 ### Changed
 
 #### Covers are position spans, not level-tagged SIDs
