@@ -17,9 +17,14 @@ pub(crate) fn flat_to_pairs<'py>(
     PyArray1::from_vec(py, flat).reshape([n, 2])
 }
 
-/// Fails with ValueError if any SID carries a level above `MAX_LEVEL`, so the core
-/// functions' assertions never fire across the FFI boundary.
+/// Fails with ValueError if any SID has bits 63:62 set or a level above `MAX_LEVEL`, so
+/// the core functions' assertions never fire across the FFI boundary.
 pub(crate) fn check_levels(sids: &[Sid]) -> PyResult<()> {
+    if let Some(bad) = sids.iter().find(|&&s| s >> 62 != 0) {
+        return Err(PyValueError::new_err(format!(
+            "SID {bad:#x} has bits 63:62 set"
+        )));
+    }
     if let Some(bad) = sids.iter().find(|&&s| sid_level(s) > MAX_LEVEL) {
         return Err(PyValueError::new_err(format!(
             "SID {bad:#x} has level {} > MAX_LEVEL {MAX_LEVEL}",

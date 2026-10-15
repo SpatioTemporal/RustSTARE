@@ -52,6 +52,7 @@ pub fn coalesce<'py>(
     flat_to_pairs(py, SidRangeSet::from_ranges(&pairs).to_flat())
 }
 
+/// Does any interval of `a` overlap any interval of `b`? Both must be canonical.
 #[pyfunction]
 pub fn intersects(a: PyReadonlyArray2<'_, u64>, b: PyReadonlyArray2<'_, u64>) -> PyResult<bool> {
     Ok(SidRangeSet::intersects(

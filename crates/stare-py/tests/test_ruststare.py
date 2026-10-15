@@ -1,9 +1,11 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 import ruststare
 
-MAX_LEVEL = 27
+POINTS_FIXTURE = Path(__file__).parent / "../../../fixtures/points.tsv"
 
 
 def test_sid_span_zeroes_lo_and_saturates_hi_below_the_path_chunk():
@@ -20,6 +22,11 @@ def test_sid_span_zeroes_lo_and_saturates_hi_below_the_path_chunk():
 def test_sid_span_rejects_level_above_27():
     with pytest.raises(ValueError, match="level"):
         ruststare.sid_span(np.array([(3 << 59) | 28], dtype=np.uint64))
+
+
+def test_sid_span_rejects_bits_63_62_set():
+    with pytest.raises(ValueError, match="63:62"):
+        ruststare.sid_span(np.array([(1 << 62) | 5], dtype=np.uint64))
 
 
 def test_sid_span_of_empty_input_is_shape_0_2():
@@ -42,6 +49,17 @@ def test_latlon_to_sid_cell_contains_the_point_at_every_coarser_level():
     fine = ruststare.sid_span(ruststare.latlon_to_sid(lat, lon, 20))
     coarse = ruststare.sid_span(ruststare.latlon_to_sid(lat, lon, 8))
     assert np.all(coarse[:, 0] <= fine[:, 0]) and np.all(fine[:, 1] <= coarse[:, 1])
+
+
+def test_latlon_to_sid_matches_cpp_reference_fixture():
+    rows = np.loadtxt(POINTS_FIXTURE, comments="#", delimiter="\t", dtype=str)
+    assert len(rows) > 0
+    lat, lon = rows[:, 0].astype(np.float64), rows[:, 1].astype(np.float64)
+    level, sid = rows[:, 2].astype(np.uint8), rows[:, 3].astype(np.uint64)
+    for lv in np.unique(level):
+        sel = level == lv
+        got = ruststare.latlon_to_sid(lat[sel], lon[sel], int(lv))
+        assert np.array_equal(got, sid[sel]), f"level {lv}"
 
 
 def test_latlon_to_sid_rejects_bad_input():
@@ -68,6 +86,29 @@ def test_convex_cover_contains_every_interior_point():
     pts = ruststare.sid_span(ruststare.latlon_to_sid(plat, plon, 20))
     idx = np.searchsorted(cover[:, 0], pts[:, 0], side="right") - 1
     assert np.all(idx >= 0) and np.all(cover[idx, 1] >= pts[:, 1])
+
+
+BOX_LAT = np.array([30.0, 30.0, 40.0, 40.0])
+BOX_LON = np.array([-120.0, -110.0, -110.0, -120.0])
+
+
+def test_convex_cover_rejects_clockwise_ring():
+    with pytest.raises(ValueError, match="counter-clockwise"):
+        ruststare.convex_cover(BOX_LAT[::-1].copy(), BOX_LON[::-1].copy(), 8)
+
+
+def test_convex_cover_rejects_nan_vertex():
+    lat = BOX_LAT.copy()
+    lat[2] = np.nan
+    with pytest.raises(ValueError, match="coordinate 2"):
+        ruststare.convex_cover(lat, BOX_LON, 8)
+
+
+def test_convex_cover_rejects_latitude_above_90():
+    lat = BOX_LAT.copy()
+    lat[2] = 95.0
+    with pytest.raises(ValueError, match="coordinate 2"):
+        ruststare.convex_cover(lat, BOX_LON, 8)
 
 
 def test_convex_cover_rejects_degenerate_polygon():

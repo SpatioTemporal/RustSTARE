@@ -33,8 +33,10 @@ inverse `sid_from_position`.
 A `cdylib` crate wrapping public functions for the virtualizarr-dggs
 consumer: `latlon_to_sid` (rayon over arrays), `sid_span`, `convex_cover`,
 and the interval oracle `cover_from_sids` / `coalesce` / `intersects` /
-`contains_sids`, all `(n, 2) uint64` in and out. No new STARE capability;
-levels are validated before any core assertion can fire across the FFI.
+`contains_sids`, all `(n, 2) uint64` in and out. No new STARE capability.
+SID inputs are checked for bits 63:62 and levels, and coordinates for
+finiteness and range, before reaching core code; see the `convex_cover` fix
+below for the case that initially slipped through.
 Build with `maturin develop -m crates/stare-py/Cargo.toml` inside a venv.
 
 ### Changed
@@ -88,6 +90,28 @@ a direct unit test on the recursion guard. Both new tests were mutation-checked
   or cost, and the coverage results were correct either way.
 
 ### Fixed
+
+#### Silently wrong covers from clockwise polygons and non-finite vertices
+
+`convex_boundary`/`convex_interior` built one half-space per edge as
+`start × end`, which encodes the counter-clockwise convention, but never
+checked that the ring actually was CCW and convex. A clockwise ring inverts
+every half-space: the 30–40°N, 110–120°W box reversed to clockwise order
+returned 105 intervals that did **not** contain the interior point
+(35°, −115°). Separately, the `ruststare.convex_cover` binding validated only
+lengths and level, so lat = NaN, lat = 95, lon = 400 and lon = ∞ all returned
+non-empty covers without error (and in debug builds a NaN vertex tripped the
+`Vec3::normalize` `debug_assert` across the FFI).
+
+`build_constraints` now rejects any ring in which some vertex lies outside
+some edge's half-space (`"polygon is not convex and counter-clockwise"`), and
+`convex_cover` shares `latlon_to_sid`'s coordinate validation (finite,
+lat ∈ [−90, 90], lon ∈ [−180, 360]).
+
+- *Found by:* the final whole-branch review of the `stare-py` bindings.
+- *Missed because:* every existing test used well-formed CCW polygons with
+  in-range coordinates — a self-consistency gap; no test asked what happens
+  when the documented precondition is violated.
 
 #### Antipodal false positive in spherical arc intersection (`ad025a9`)
 

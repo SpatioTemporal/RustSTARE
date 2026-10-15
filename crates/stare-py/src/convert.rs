@@ -9,6 +9,40 @@ use stare_geometry::{convex_boundary, ConvexPolygon};
 
 use crate::{check_levels, flat_to_pairs};
 
+/// Fails with ValueError unless lat and lon have equal length and every pair is finite with
+/// lat in [-90, 90], lon in [-180, 360], so no non-finite value reaches the geometry.
+fn check_coords(lat: &[f64], lon: &[f64]) -> PyResult<()> {
+    if lat.len() != lon.len() {
+        return Err(PyValueError::new_err(format!(
+            "lat has {} elements, lon has {}",
+            lat.len(),
+            lon.len()
+        )));
+    }
+    if let Some(i) = (0..lat.len()).find(|&i| {
+        !(lat[i].is_finite()
+            && lon[i].is_finite()
+            && (-90.0..=90.0).contains(&lat[i])
+            && (-180.0..=360.0).contains(&lon[i]))
+    }) {
+        return Err(PyValueError::new_err(format!(
+            "coordinate {i} is not a valid (lat, lon): ({}, {})",
+            lat[i], lon[i]
+        )));
+    }
+    Ok(())
+}
+
+/// Fails with ValueError if `level` exceeds `MAX_LEVEL`.
+fn check_level(level: u8) -> PyResult<()> {
+    if level > MAX_LEVEL {
+        return Err(PyValueError::new_err(format!(
+            "level {level} > MAX_LEVEL {MAX_LEVEL}"
+        )));
+    }
+    Ok(())
+}
+
 /// Inclusive position span of each SID, as a `(n, 2)` array.
 #[pyfunction]
 pub fn sid_span<'py>(
@@ -36,29 +70,8 @@ pub fn latlon_to_sid<'py>(
     level: u8,
 ) -> PyResult<Bound<'py, PyArray1<u64>>> {
     let (lat, lon) = (lat.as_slice()?, lon.as_slice()?);
-    if lat.len() != lon.len() {
-        return Err(PyValueError::new_err(format!(
-            "lat has {} elements, lon has {}",
-            lat.len(),
-            lon.len()
-        )));
-    }
-    if level > MAX_LEVEL {
-        return Err(PyValueError::new_err(format!(
-            "level {level} > MAX_LEVEL {MAX_LEVEL}"
-        )));
-    }
-    if let Some(i) = (0..lat.len()).find(|&i| {
-        !(lat[i].is_finite()
-            && lon[i].is_finite()
-            && (-90.0..=90.0).contains(&lat[i])
-            && (-180.0..=360.0).contains(&lon[i]))
-    }) {
-        return Err(PyValueError::new_err(format!(
-            "coordinate {i} is not a valid (lat, lon): ({}, {})",
-            lat[i], lon[i]
-        )));
-    }
+    check_coords(lat, lon)?;
+    check_level(level)?;
     let sids: Result<Vec<Sid>, String> = py.detach(|| {
         lat.par_iter()
             .zip(lon.par_iter())
@@ -69,7 +82,8 @@ pub fn latlon_to_sid<'py>(
     Ok(PyArray1::from_vec(py, sids))
 }
 
-/// Coalesced spans of every trixel at or above `level` touching the convex polygon.
+/// Coalesced spans of every level-`level` trixel touching the polygon. Vertices must form a
+/// convex, counter-clockwise ring (first vertex not repeated) spanning at most a hemisphere.
 #[pyfunction]
 pub fn convex_cover<'py>(
     py: Python<'py>,
@@ -78,14 +92,8 @@ pub fn convex_cover<'py>(
     level: u8,
 ) -> PyResult<Bound<'py, PyArray2<u64>>> {
     let (lat, lon) = (lat.as_slice()?, lon.as_slice()?);
-    if lat.len() != lon.len() {
-        return Err(PyValueError::new_err("lat and lon lengths differ"));
-    }
-    if level > MAX_LEVEL {
-        return Err(PyValueError::new_err(format!(
-            "level {level} > MAX_LEVEL {MAX_LEVEL}"
-        )));
-    }
+    check_coords(lat, lon)?;
+    check_level(level)?;
     let vertices = lat
         .iter()
         .zip(lon)
