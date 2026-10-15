@@ -15,7 +15,7 @@ pub struct ConvexPolygon {
 }
 
 impl ConvexPolygon {
-    /// Requires at least 3 vertices. Does not validate convexity or closure.
+    /// Requires at least 3 vertices; convexity and orientation are validated when covered.
     pub fn new(vertices: Vec<LatLon>) -> Result<Self, String> {
         if vertices.len() < 3 {
             return Err("polygon requires at least 3 vertices".to_string());
@@ -34,10 +34,10 @@ pub(crate) struct ConvexConstraints {
 
 /// Builds one half-space constraint per polygon edge and validates the polygon.
 ///
-/// Rejects degenerate edges (coincident/antipodal consecutive vertices) and
-/// polygons spanning more than a hemisphere (per spec section 5's operational
-/// definition: not all vertices lie within one open hemisphere centered on
-/// their own mean direction).
+/// Rejects degenerate edges (coincident/antipodal consecutive vertices), polygons
+/// spanning more than a hemisphere (per spec section 5's operational definition:
+/// not all vertices lie within one open hemisphere centered on their own mean
+/// direction), and rings that are not convex in counter-clockwise order.
 pub(crate) fn build_constraints(polygon: &ConvexPolygon) -> Result<ConvexConstraints, String> {
     let points: Vec<Vec3> = polygon
         .vertices
@@ -72,6 +72,15 @@ pub(crate) fn build_constraints(polygon: &ConvexPolygon) -> Result<ConvexConstra
         return Err("polygon spans > 180°".to_string());
     }
 
+    // The half-space orientation is the CCW convention: a clockwise or
+    // non-convex ring leaves some vertex outside some edge's half-space.
+    if half_spaces
+        .iter()
+        .any(|h| points.iter().any(|p| h.normal.dot(p) < -1e-12))
+    {
+        return Err("polygon is not convex and counter-clockwise".to_string());
+    }
+
     Ok(ConvexConstraints { half_spaces })
 }
 
@@ -80,7 +89,8 @@ pub(crate) fn build_constraints(polygon: &ConvexPolygon) -> Result<ConvexConstra
 /// Intervals are `stare_core::sid_span` spans, never raw SIDs; coalescing is exact, so a
 /// full sibling set appears as its parent's span.
 ///
-/// Errors if the polygon has < 3 vertices, spans > 180°, or `target_level` > `MAX_LEVEL`.
+/// Errors if the polygon has < 3 vertices, spans > 180°, is not convex and counter-clockwise,
+/// or `target_level` > `MAX_LEVEL`.
 pub fn convex_interior(
     polygon: &ConvexPolygon,
     target_level: Level,
@@ -93,7 +103,8 @@ pub fn convex_interior(
 /// Guarantees that the union of returned spans covers the full polygon area. Intervals are
 /// `stare_core::sid_span` spans, never raw SIDs.
 ///
-/// Errors if the polygon has < 3 vertices, spans > 180°, or `target_level` > `MAX_LEVEL`.
+/// Errors if the polygon has < 3 vertices, spans > 180°, is not convex and counter-clockwise,
+/// or `target_level` > `MAX_LEVEL`.
 pub fn convex_boundary(
     polygon: &ConvexPolygon,
     target_level: Level,
@@ -168,6 +179,32 @@ mod tests {
         .unwrap();
         let err = build_constraints(&p).unwrap_err();
         assert!(err.contains("180"));
+    }
+
+    #[test]
+    fn build_constraints_rejects_clockwise_ring() {
+        let p = ConvexPolygon::new(vec![
+            LatLon::new(0.0, -1.0),
+            LatLon::new(1.0, 0.0),
+            LatLon::new(0.0, 1.0),
+        ])
+        .unwrap();
+        let err = build_constraints(&p).unwrap_err();
+        assert!(err.contains("counter-clockwise"));
+    }
+
+    #[test]
+    fn build_constraints_rejects_non_convex_ring() {
+        // A CCW "arrowhead": the fourth vertex is pulled in past the chord.
+        let p = ConvexPolygon::new(vec![
+            LatLon::new(0.0, -2.0),
+            LatLon::new(0.0, 2.0),
+            LatLon::new(2.0, 0.0),
+            LatLon::new(0.5, 0.0),
+        ])
+        .unwrap();
+        let err = build_constraints(&p).unwrap_err();
+        assert!(err.contains("convex"));
     }
 
     #[test]
