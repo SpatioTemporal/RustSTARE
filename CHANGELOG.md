@@ -91,6 +91,33 @@ a direct unit test on the recursion guard. Both new tests were mutation-checked
 
 ### Fixed
 
+#### Normalised-noise false rejection of genuinely convex fine polygons
+
+`build_constraints`'s convexity check normalised each edge's cross product
+before testing `normal.dot(p) < -1e-12`. Normalising divides by the cross
+product's magnitude, which is on the order of the edge length; for an edge of
+~4e-5 rad the ~1e-16 absolute rounding error in the cross product is amplified
+to ~1e-12, large enough to make a vertex spuriously fail its own edge's
+half-space. A genuinely convex, counter-clockwise ring was then rejected as
+`"polygon is not convex and counter-clockwise"`.
+
+The check now tests the un-normalised triple product `cross.dot(p)` against a
+fixed absolute tolerance (`-1e-15`), appropriate for unit-vector arithmetic
+where the error is a few ulp regardless of edge length. The `HalfSpace`
+normal returned to callers is still normalised; only the validation path
+changed.
+
+- *Found by:* `virtualizarr-dggs`'s final-review probe of `build(...)` at fine
+  dilation levels (≥16), where `dilated_hull_ring` rings each hull vertex with
+  a regular octagon of angular circumradius δ/cos(π/8), δ = 2·cell_radius at
+  that dilation level — edges ~4e-5 rad long at level 16, shorter at 17–20.
+  `convex_cover` raised `ValueError: polygon is not convex and
+  counter-clockwise` for the `mid` test swath and a 203×271 MODIS-like chunk.
+- *Missed because:* every existing `stare-geometry` polygon test (including
+  the clockwise/non-convex rejection tests this defect's own fix touches) used
+  edges several degrees long, orders of magnitude above where normalisation
+  noise approaches 1e-12 — a scale gap, not a self-consistency gap.
+
 #### Silently wrong covers from clockwise polygons and non-finite vertices
 
 `convex_boundary`/`convex_interior` built one half-space per edge as

@@ -47,6 +47,7 @@ pub(crate) fn build_constraints(polygon: &ConvexPolygon) -> Result<ConvexConstra
     let n = points.len();
 
     let mut half_spaces = Vec::with_capacity(n);
+    let mut crosses = Vec::with_capacity(n);
     for i in 0..n {
         let start = points[i];
         let end = points[(i + 1) % n];
@@ -54,6 +55,7 @@ pub(crate) fn build_constraints(polygon: &ConvexPolygon) -> Result<ConvexConstra
         if cross.magnitude() < 1e-12 {
             return Err("degenerate edge: vertices too close".to_string());
         }
+        crosses.push(cross);
         half_spaces.push(HalfSpace {
             normal: cross.normalize(),
             sign: true,
@@ -74,9 +76,19 @@ pub(crate) fn build_constraints(polygon: &ConvexPolygon) -> Result<ConvexConstra
 
     // The half-space orientation is the CCW convention: a clockwise or
     // non-convex ring leaves some vertex outside some edge's half-space.
-    if half_spaces
+    //
+    // Test the un-normalised triple product `cross.dot(p)` rather than
+    // `normal.dot(p)`: normalising `cross` divides by its magnitude, which for
+    // a short edge (|cross| on the order of the edge length) amplifies the
+    // ~1e-16 absolute rounding error in the cross product into noise far
+    // larger than a fixed tolerance on the *normalised* dot product can
+    // absorb — e.g. a genuinely convex ~4e-5 rad edge can fail its own
+    // vertex's half-space by ~1e-12 after normalisation. The triple product
+    // of unit vectors is itself only accurate to a few ulp (~1e-16), so an
+    // absolute tolerance on it is scale-independent.
+    if crosses
         .iter()
-        .any(|h| points.iter().any(|p| h.normal.dot(p) < -1e-12))
+        .any(|cross| points.iter().any(|p| cross.dot(p) < -1e-15))
     {
         return Err("polygon is not convex and counter-clockwise".to_string());
     }
@@ -242,5 +254,69 @@ mod tests {
         let p = small_triangle();
         let boundary = convex_boundary(&p, 6).unwrap();
         assert!(!boundary.is_empty());
+    }
+
+    /// A regular `n`-gon centered at (`center_lat`, `center_lon`) (degrees) with angular
+    /// circumradius `radius_rad`, CCW in this module's convention (lon as x, lat as y,
+    /// standard increasing-angle CCW — see `small_triangle`'s accepted vertex order).
+    fn regular_ngon(center_lat: f64, center_lon: f64, radius_rad: f64, n: usize) -> ConvexPolygon {
+        let radius_deg = radius_rad.to_degrees();
+        let vertices = (0..n)
+            .map(|k| {
+                let theta = std::f64::consts::TAU * (k as f64) / (n as f64);
+                LatLon::new(
+                    center_lat + radius_deg * theta.sin(),
+                    center_lon + radius_deg * theta.cos(),
+                )
+            })
+            .collect();
+        ConvexPolygon::new(vertices).unwrap()
+    }
+
+    // dilated_hull_ring (virtualizarr-dggs) places a regular octagon of angular
+    // circumradius delta/cos(pi/8) around each hull vertex; at dilation_level >= 16,
+    // delta ~ 4.8e-5 rad, giving edges ~4e-5 rad long. A pre-fix build_constraints
+    // normalised the edge cross product before comparing against a fixed -1e-12
+    // tolerance, which amplified ~1e-16 rounding noise into ~1e-12 for edges this
+    // short — enough to make a vertex spuriously fail its own edge's half-space.
+    #[test]
+    fn build_constraints_accepts_a_fine_regular_octagon_at_dilation_scale() {
+        let p = regular_ngon(10.0, 20.0, 4.8e-5 / (std::f64::consts::PI / 8.0).cos(), 8);
+        assert!(build_constraints(&p).is_ok());
+    }
+
+    #[test]
+    fn build_constraints_accepts_a_microradian_scale_regular_octagon() {
+        let p = regular_ngon(10.0, 20.0, 1e-6, 8);
+        assert!(build_constraints(&p).is_ok());
+    }
+
+    #[test]
+    fn build_constraints_rejects_the_fine_octagon_reversed_to_clockwise() {
+        let p = regular_ngon(10.0, 20.0, 4.8e-5 / (std::f64::consts::PI / 8.0).cos(), 8);
+        let mut reversed = p.vertices;
+        reversed.reverse();
+        let p = ConvexPolygon::new(reversed).unwrap();
+        let err = build_constraints(&p).unwrap_err();
+        assert!(err.contains("counter-clockwise"));
+    }
+
+    #[test]
+    fn build_constraints_rejects_a_fine_chevron_with_a_reflex_vertex() {
+        // Same shape as `build_constraints_rejects_non_convex_ring`'s arrowhead
+        // (apex-to-reflex ratio 2 : 0.5), scaled so the reflex vertex is displaced
+        // ~1.5e-3 rad inward from the chord — small enough to sit in the same
+        // "fine input" regime as the octagon tests above, but orders of magnitude
+        // larger than the ~1e-15 tolerance, so it must still be rejected.
+        let m = 1e-3_f64.to_degrees();
+        let p = ConvexPolygon::new(vec![
+            LatLon::new(0.0, -2.0 * m),
+            LatLon::new(0.0, 2.0 * m),
+            LatLon::new(2.0 * m, 0.0),
+            LatLon::new(0.5 * m, 0.0),
+        ])
+        .unwrap();
+        let err = build_constraints(&p).unwrap_err();
+        assert!(err.contains("convex"));
     }
 }
