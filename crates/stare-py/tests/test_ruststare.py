@@ -116,6 +116,42 @@ def test_convex_cover_rejects_degenerate_polygon():
         ruststare.convex_cover(np.array([0.0, 1.0]), np.array([0.0, 1.0]), 5)
 
 
+def test_polygon_cover_l_shape_notch_and_orientation():
+    lat = np.array([0.0, 0.0, 1.0, 1.0, 3.0, 3.0])
+    lon = np.array([0.0, 4.0, 4.0, 1.0, 1.0, 0.0])
+    cover = ruststare.polygon_cover(lat, lon, 10)
+    assert cover.dtype == np.uint64
+    assert cover.ndim == 2 and cover.shape[1] == 2
+    assert np.all(cover[1:, 0] > cover[:-1, 1] + np.uint64(1))
+
+    reverse = ruststare.polygon_cover(lat[::-1].copy(), lon[::-1].copy(), 10)
+    assert np.array_equal(cover, reverse)
+
+    inside = ruststare.latlon_to_sid(np.array([0.5]), np.array([0.5]), 20)
+    notch = ruststare.latlon_to_sid(np.array([2.0]), np.array([2.0]), 20)
+    inside_span = ruststare.sid_span(inside)[0]
+    notch_span = ruststare.sid_span(notch)[0]
+    idx = np.searchsorted(cover[:, 0], inside_span[0], side="right") - 1
+    assert idx >= 0 and cover[idx, 1] >= inside_span[1]
+    idx = np.searchsorted(cover[:, 0], notch_span[0], side="right") - 1
+    assert idx < 0 or cover[idx, 1] < notch_span[0]
+
+
+@pytest.mark.parametrize(
+    ("lat", "lon", "level"),
+    [
+        (np.array([0.0, 1.0]), np.array([0.0, 1.0]), 8),
+        (np.array([0.0, np.nan, 1.0]), np.array([0.0, 1.0, 1.0]), 8),
+        (np.array([0.0, 95.0, 1.0]), np.array([0.0, 1.0, 1.0]), 8),
+        (np.array([0.0, 0.0, 2.0, 2.0]), np.array([0.0, 2.0, 0.0, 2.0]), 8),
+        (np.array([0.0, 1.0, 0.0]), np.array([0.0, 1.0, 1.0]), 28),
+    ],
+)
+def test_polygon_cover_errors(lat, lon, level):
+    with pytest.raises(ValueError):
+        ruststare.polygon_cover(lat, lon, level)
+
+
 def _sid(lat, lon, level):
     return ruststare.latlon_to_sid(np.array([lat]), np.array([lon]), level)[0]
 

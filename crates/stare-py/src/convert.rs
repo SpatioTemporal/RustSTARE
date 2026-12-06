@@ -5,7 +5,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
 use stare_core::{from_latlon_to_sid, sid_span as core_sid_span, LatLon, Level, Sid, MAX_LEVEL};
-use stare_geometry::{convex_boundary, ConvexPolygon};
+use stare_geometry::{convex_boundary, polygon_boundary, ConvexPolygon};
 
 use crate::{check_levels, flat_to_pairs};
 
@@ -101,5 +101,25 @@ pub fn convex_cover<'py>(
         .collect();
     let polygon = ConvexPolygon::new(vertices).map_err(PyValueError::new_err)?;
     let set = convex_boundary(&polygon, level as Level).map_err(PyValueError::new_err)?;
+    flat_to_pairs(py, set.to_flat())
+}
+
+/// Coalesced spans of every level-`level` trixel touching a simple spherical polygon.
+#[pyfunction]
+pub fn polygon_cover<'py>(
+    py: Python<'py>,
+    lat: PyReadonlyArray1<'py, f64>,
+    lon: PyReadonlyArray1<'py, f64>,
+    level: u8,
+) -> PyResult<Bound<'py, PyArray2<u64>>> {
+    let (lat, lon) = (lat.as_slice()?, lon.as_slice()?);
+    check_coords(lat, lon)?;
+    check_level(level)?;
+    let vertices = lat
+        .iter()
+        .zip(lon)
+        .map(|(&a, &o)| LatLon::new(a, o))
+        .collect::<Vec<_>>();
+    let set = polygon_boundary(&vertices, level as Level).map_err(PyValueError::new_err)?;
     flat_to_pairs(py, set.to_flat())
 }

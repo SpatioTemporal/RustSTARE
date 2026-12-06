@@ -23,6 +23,15 @@ question has been the more useful one so far.
 
 ### Added
 
+#### Non-convex spherical polygon covers
+
+`stare-geometry::polygon_boundary` and `ruststare.polygon_cover` now cover simple
+great-circle polygons by gnomonic projection, ear clipping, and convex boundary
+triangles. Either ring orientation is accepted; clockwise input is reversed before
+triangulation. Wide, self-intersecting, degenerate, and non-finite polygons return
+errors. The implementation is semantically tested for false negatives and exact
+parity with the convex path.
+
 #### Interval primitives for the manifest build and query paths
 
 `SidRangeSet` gains the four operations traced from the virtual-DGGS-zarr
