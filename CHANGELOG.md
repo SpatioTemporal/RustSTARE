@@ -9,6 +9,13 @@ question has been the more useful one so far.
 
 ## Unreleased
 
+### Fixed
+
+- Polygon coverage silently removed non-adjacent repeated vertices, accepting
+  non-simple rings as different polygons. A review of the polygon acceptance
+  criteria found this; earlier invalid-ring tests covered crossings but not
+  repeated vertices. Consecutive and closing duplicates remain permitted.
+
 ### Source distribution
 
 - Added GPL-2.0-only license metadata, the license text and STARE/HTM

@@ -129,28 +129,29 @@ pub fn polygon_boundary(
         return Err("polygon contains an invalid latitude or longitude".to_string());
     }
 
-    let mut spherical: Vec<Vec3> = vertices
-        .iter()
-        .map(|&v| Vec3::from_latlon(v))
-        .collect();
+    let same_point = |p: Vec3, q: Vec3| {
+        (q.x - p.x).abs() <= 1e-12 && (q.y - p.y).abs() <= 1e-12 && (q.z - p.z).abs() <= 1e-12
+    };
     let mut distinct = Vec::<Vec3>::new();
-    for p in spherical.drain(..) {
-        if distinct
-            .iter()
-            .all(|&q| (q.x - p.x).abs() > 1e-12 || (q.y - p.y).abs() > 1e-12 || (q.z - p.z).abs() > 1e-12)
-        {
+    for &vertex in vertices {
+        let p = Vec3::from_latlon(vertex);
+        if !distinct.last().is_some_and(|&q| same_point(p, q)) {
             distinct.push(p);
         }
     }
-    if distinct.len() >= 2
-        && (distinct[0].x - distinct[distinct.len() - 1].x).abs() < 1e-12
-        && (distinct[0].y - distinct[distinct.len() - 1].y).abs() < 1e-12
-        && (distinct[0].z - distinct[distinct.len() - 1].z).abs() < 1e-12
-    {
+    if distinct.len() >= 2 && same_point(distinct[0], distinct[distinct.len() - 1]) {
         distinct.pop();
     }
     if distinct.len() < 3 {
         return Err("polygon requires at least 3 distinct vertices".to_string());
+    }
+    for i in 0..distinct.len() {
+        if distinct[i + 1..]
+            .iter()
+            .any(|&p| same_point(distinct[i], p))
+        {
+            return Err("polygon ring has a repeated non-adjacent vertex".to_string());
+        }
     }
 
     let mut mean = distinct[0];

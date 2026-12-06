@@ -78,6 +78,24 @@ fn convex_parity_is_exact_for_levels_four_through_ten() {
 }
 
 #[test]
+fn polygon_rejects_non_adjacent_repeated_vertices() {
+    let ring = regular_square();
+    let expected = polygon_boundary(&ring, 8).unwrap();
+    let mut with_duplicates = ring.clone();
+    with_duplicates.insert(2, ring[1]);
+    with_duplicates.push(ring[0]);
+    assert_eq!(polygon_boundary(&with_duplicates, 8).unwrap(), expected);
+
+    let mut repeated_first = ring.clone();
+    repeated_first.insert(3, ring[0]);
+    assert!(polygon_boundary(&repeated_first, 8).is_err());
+
+    let mut repeated_interior = ring.clone();
+    repeated_interior.push(ring[1]);
+    assert!(polygon_boundary(&repeated_interior, 8).is_err());
+}
+
+#[test]
 fn polygon_errors_for_degenerate_wide_self_intersecting_and_bad_level() {
     assert!(polygon_boundary(&[LatLon::new(0.0, 0.0); 2], 8).is_err());
     assert!(polygon_boundary(

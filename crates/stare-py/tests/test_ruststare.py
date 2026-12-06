@@ -144,6 +144,7 @@ def test_polygon_cover_l_shape_notch_and_orientation():
         (np.array([0.0, np.nan, 1.0]), np.array([0.0, 1.0, 1.0]), 8),
         (np.array([0.0, 95.0, 1.0]), np.array([0.0, 1.0, 1.0]), 8),
         (np.array([0.0, 0.0, 2.0, 2.0]), np.array([0.0, 2.0, 0.0, 2.0]), 8),
+        (np.array([0.0, 0.0, 1.0, 1.0, 0.0, 2.0]), np.array([0.0, 2.0, 2.0, 0.0, 0.0, 0.0]), 10),
         (np.array([0.0, 1.0, 0.0]), np.array([0.0, 1.0, 1.0]), 28),
     ],
 )
