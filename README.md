@@ -4,12 +4,28 @@ RustSTARE is the Rust-native rewrite workspace for the STARE spatial indexing co
 
 It lives alongside the C++ STARE implementation and the Python bindings in `pystare`.
 
+## License and provenance
+
+RustSTARE is distributed under the **GNU General Public License, version 2
+only** (`GPL-2.0-only`), without warranty. See [LICENSE](LICENSE).
+
+The implementation includes translations and reimplementations of
+[C++ STARE](https://github.com/SpatioTemporal/STARE) and its HTM ancestry;
+it is not a clean-room implementation. Upstream attribution and the affected
+modules are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The `ruststare` Python extension uses the same license. Dependencies retain
+their own licenses.
+
+This repository provides source. No wheels or other prebuilt binaries are
+published as part of this source release.
+
 ## Workspace structure
 
 - `crates/stare-core`: SID primitives, native lat/lon conversion, and SID bit operations
 - `crates/stare-geometry`: spherical geometry and hull coverage helpers
 - `crates/stare-ranges`: `SidRangeSet` interval type and O(n) set operations
-- `crates/stare-bench`: Criterion benchmarks for the Rust implementation
+- `crates/stare-bench`: standard-library timing harness for point conversion
+- `crates/stare-py`: NumPy-facing Python bindings
 
 ## Development setup
 
@@ -64,7 +80,6 @@ pytest crates/stare-py/tests
 - Keep the public API narrow across crate boundaries.
 - Treat the C++ STARE implementation as the reference for semantics until the Rust rewrite fully replaces it.
 
-
 ## Common commands
 
 ```bash
@@ -73,3 +88,7 @@ cargo test -p stare-core
 cargo bench
 cargo clippy --all-targets --all-features -- -D warnings
 ```
+
+The point-conversion harness uses warm-up iterations and repeated timings
+with `std::hint::black_box`. It reports descriptive per-operation timings,
+not Criterion confidence intervals or regression significance.

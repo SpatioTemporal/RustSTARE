@@ -6,8 +6,12 @@ build-backend = "maturin"
 name = "ruststare"
 version = "0.1.0"
 description = "numpy bindings for RustSTARE: lat/lon to SID, SID spans, convex covers, interval oracle"
+license = "GPL-2.0-only"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26"]
+
+[project.urls]
+Repository = "https://github.com/SpatioTemporal/RustSTARE"
 
 [tool.maturin]
 features = ["pyo3/extension-module"]

@@ -9,6 +9,18 @@ question has been the more useful one so far.
 
 ## Unreleased
 
+### Source distribution
+
+- Added GPL-2.0-only license metadata, the license text and STARE/HTM
+  provenance and copyright notices. Package metadata now inherits the
+  workspace license and points to this repository. Source-distribution
+  inspection found that the previous workspace license was not inherited;
+  earlier tests exercised behavior rather than package license metadata.
+- Replaced the Criterion point-conversion benchmarks with a standard-library
+  timing harness. This removes Criterion's Apache-2.0-only transitive
+  dependencies; the replacement reports descriptive repeated timings rather
+  than statistical regression analysis.
+
 ### Added
 
 #### Interval primitives for the manifest build and query paths

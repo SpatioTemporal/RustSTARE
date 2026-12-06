@@ -11,9 +11,9 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-authors = ["STARE contributors"]
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/SpatioTemporal/STARE"
+authors = ["Niklas Griessbaum"]
+license = "GPL-2.0-only"
+repository = "https://github.com/SpatioTemporal/RustSTARE"
 
 [workspace.dependencies]
 anyhow = "1"

@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (C) 2000 Peter Z. Kunszt, Alex S. Szalay, Aniruddha R. Thakar
+// The Johns Hopkins University
+// Copyright (C) 2019 Rilee Systems Technologies LLC
+// Copyright (C) 2026 Niklas Griessbaum
+// Modified Rust implementation, 2026-12-05. See THIRD_PARTY_NOTICES.md.
+
 use crate::{LatLon, Level, Sid, MAX_LEVEL};
 
 const CONTAINMENT_EPSILON: f64 = 5.0e-19;

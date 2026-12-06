@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (C) 2000 Peter Z. Kunszt, Alex S. Szalay, Aniruddha R. Thakar
+// The Johns Hopkins University
+// Copyright (C) 2026 Niklas Griessbaum
+// Modified Rust implementation, 2026-12-05. See THIRD_PARTY_NOTICES.md.
+
 //! `ConvexPolygon`, half-space constraint construction, and the public
 //! `convex_interior`/`convex_boundary` coverage entry points.
 

@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (C) 2000 Peter Z. Kunszt, Alex S. Szalay, Aniruddha R. Thakar
+// The Johns Hopkins University
+// Copyright (C) 2019 Rilee Systems Technologies LLC
+// Copyright (C) 2026 Niklas Griessbaum
+// Modified Rust implementation, 2026-12-05. See THIRD_PARTY_NOTICES.md.
+
 //! Vec3 math, half-space representation, and the rotated HTM root trixel table.
 //!
 //! Mirrors the geometry used by the C++ reference: `STARE::STARE()`'s
