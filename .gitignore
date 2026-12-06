@@ -16,3 +16,14 @@
 # Local working notes
 /.agent-notes/
 __pycache__/
+
+# Local-only project management and agent material: deliberately not published.
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.agents/
+.beads/
+.claude/
+.codex/
+.superpowers/
+docs/superpowers/
