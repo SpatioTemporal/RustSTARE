@@ -40,6 +40,8 @@ fn ruststare(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(convert::latlon_to_sid, m)?)?;
     m.add_function(wrap_pyfunction!(convert::convex_cover, m)?)?;
     m.add_function(wrap_pyfunction!(convert::polygon_cover, m)?)?;
+    m.add_function(wrap_pyfunction!(convert::sid_levels, m)?)?;
+    m.add_function(wrap_pyfunction!(convert::sid_vertices, m)?)?;
     m.add_function(wrap_pyfunction!(ranges::cover_from_sids, m)?)?;
     m.add_function(wrap_pyfunction!(ranges::coalesce, m)?)?;
     m.add_function(wrap_pyfunction!(ranges::intersects, m)?)?;

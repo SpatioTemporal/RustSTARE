@@ -1,10 +1,10 @@
 //! Name/position/geometry conversions: lat/lon → SID, SID → span, polygon → cover.
 
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1};
+use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
-use stare_core::{from_latlon_to_sid, sid_span as core_sid_span, LatLon, Level, Sid, MAX_LEVEL};
+use stare_core::{from_latlon_to_sid, sid_level, sid_span as core_sid_span, sid_to_vertices, LatLon, Level, Sid, MAX_LEVEL};
 use stare_geometry::{convex_boundary, polygon_boundary, ConvexPolygon};
 
 use crate::{check_levels, flat_to_pairs};
@@ -122,4 +122,28 @@ pub fn polygon_cover<'py>(
         .collect::<Vec<_>>();
     let set = polygon_boundary(&vertices, level as Level).map_err(PyValueError::new_err)?;
     flat_to_pairs(py, set.to_flat())
+}
+
+
+/// Level of each SID (its low five bits), as a `(n,)` uint8 array.
+#[pyfunction]
+pub fn sid_levels<'py>(py: Python<'py>, sids: PyReadonlyArray1<'py, u64>) -> PyResult<Bound<'py, PyArray1<u8>>> {
+    let levels: Vec<u8> = sids.as_slice()?.iter().map(|&s| sid_level(s) as u8).collect();
+    Ok(PyArray1::from_vec(py, levels))
+}
+
+/// Corners of the trixel each SID names at its own level: `(n, 3, 2)` array of (lat, lon) in degrees,
+/// counter-clockwise. Used to draw covers as the triangles they are.
+#[pyfunction]
+pub fn sid_vertices<'py>(py: Python<'py>, sids: PyReadonlyArray1<'py, u64>) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let sids = sids.as_slice()?;
+    let mut flat = Vec::with_capacity(sids.len() * 6);
+    for &s in sids {
+        for v in sid_to_vertices(s) {
+            flat.push(v.lat_degrees);
+            flat.push(v.lon_degrees);
+        }
+    }
+    let n = sids.len() * 3;
+    PyArray1::from_vec(py, flat).reshape([n, 2])
 }

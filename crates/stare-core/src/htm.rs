@@ -225,6 +225,21 @@ pub(crate) fn native_sid_from_latlon(lat: f64, lon: f64, level: Level) -> Result
     Ok(sid | level as Sid)
 }
 
+/// The three corners of the trixel that `sid` names at its own level, as (lat, lon) in degrees,
+/// in the counter-clockwise order of the HTM subdivision.
+pub(crate) fn native_vertices_from_sid(sid: Sid) -> [LatLon; 3] {
+    let level = (sid & 0x1f) as u32;
+    let mut trixel = root_trixels()[root_index_from_sid(sid)];
+
+    for path_level in 2..=level + 1 {
+        let bit = 61 - 2 * path_level;
+        let child_index = ((sid >> bit) & 0b11) as usize;
+        trixel = subdivide(trixel)[child_index];
+    }
+
+    [trixel.0.to_latlon(), trixel.1.to_latlon(), trixel.2.to_latlon()]
+}
+
 pub(crate) fn native_latlon_from_sid(sid: Sid) -> LatLon {
     let mut trixel = root_trixels()[root_index_from_sid(sid)];
 
@@ -246,6 +261,26 @@ mod tests {
 
     fn close(left: f64, right: f64) -> bool {
         (left - right).abs() <= EPSILON
+    }
+
+    #[test]
+    fn vertices_of_a_sid_contain_its_centre_and_follow_its_level() {
+        for level in [0u32, 4, 10, 20] {
+            let sid = native_sid_from_latlon(34.0, -120.0, level as Level).unwrap();
+            let [a, b, c] = native_vertices_from_sid(sid);
+            let trixel = (
+                Vec3::from_latlon(a.lat_degrees, a.lon_degrees).normalize(),
+                Vec3::from_latlon(b.lat_degrees, b.lon_degrees).normalize(),
+                Vec3::from_latlon(c.lat_degrees, c.lon_degrees).normalize(),
+            );
+            let centre = native_latlon_from_sid(sid);
+            let p = Vec3::from_latlon(centre.lat_degrees, centre.lon_degrees).normalize();
+            assert!(contains(p, trixel), "level {level}: centre outside its own trixel");
+            // Each level halves the edge; the level-0 edge is 90 degrees.
+            let edge = trixel.0.dot(trixel.1).clamp(-1.0, 1.0).acos().to_degrees();
+            let expected = 90.0 / 2f64.powi(level as i32);
+            assert!((edge / expected - 1.0).abs() < 0.6, "level {level}: edge {edge} vs ~{expected}");
+        }
     }
 
     #[test]

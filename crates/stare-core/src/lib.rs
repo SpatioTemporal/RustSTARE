@@ -176,6 +176,11 @@ pub fn sid_to_latlon(sid: Sid) -> Result<LatLon, String> {
     Ok(htm::native_latlon_from_sid(sid))
 }
 
+/// The three corners of the trixel `sid` names at its own level, (lat, lon) in degrees.
+pub fn sid_to_vertices(sid: Sid) -> [LatLon; 3] {
+    htm::native_vertices_from_sid(sid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
